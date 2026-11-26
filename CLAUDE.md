@@ -3,62 +3,63 @@
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## What this is
-"סנפלינג ישראל" (snapple-fun-time): a Hebrew, RTL map and catalogue of rappelling spots in Israel, with a shop,
-courses, user notes/photos and an admin area. It was built in Lovable (live at https://snapple-fun-time.lovable.app/)
-and imported here from files pasted out of the Lovable editor, so there is no Lovable git history.
-**Goal of this repo: run the app from our own AWS account** instead of Lovable. Remote:
-`git@github-snepling:AGilai/snepling.git` (own deploy key, host alias in `~/.ssh/config`).
-
-The first commit is the app exactly as received (plus five regenerated shadcn components: dialog, input, label,
-select, textarea). Keep behaviour unchanged unless a change is needed for the migration, and make migration changes
-as separate, small commits.
+"סנפלינג ישראל": a Hebrew, RTL map and catalogue of rappelling spots in Israel, with a shop, courses, user notes/photos
+and an admin area. Built in Lovable (+ Supabase), imported here from pasted files, then **rewritten to run on our own
+AWS account with no Lovable/Supabase dependency**. Live: https://d18gapsy10sygg.cloudfront.net (CloudFront, il-central-1).
+Planned domain: `snepling.meyodea.com` (a subdomain like kehilot's `kehilot.meyodea.com`; not done yet).
+Remote: `git@github-snepling:AGilai/snepling.git` (own deploy key, host alias in `~/.ssh/config`).
+The only user so far is the owner's son (admin). The original Lovable site is untouched at snapple-fun-time.lovable.app.
 
 ## Commands
-Bun is not on PATH. It is installed under `~/tools/bun`; use `B=~/tools/bun/node_modules/.bin/bun`.
-The lockfile is `bun.lock`, so install with Bun (not npm) to keep the locked versions.
-
+Bun is not on PATH; it lives in `~/tools/bun`. Use `B=~/tools/bun/node_modules/.bin/bun`. Install with Bun (lockfile is `bun.lock`).
 ```sh
 $B install --frozen-lockfile
-$B run dev -- --port 4010 --host 127.0.0.1   # scratch port; 3000 is Flow-Mapper. Stop it when done.
-$B run build                                  # vite build -> .output/ (Nitro)
-npx tsc --noEmit                              # typecheck (no script for it)
-$B test                                       # bun:test; whole suite, or: $B test src/lib/spot-save.test.js
-$B run lint                                   # eslint (prettier is an eslint rule)
+SNEPLING_MEMORY_DB=1 $B run dev -- --port 4010 --host 127.0.0.1   # local, in-memory data, no AWS; stop it when done (3000 is Flow-Mapper)
+$B run build            # Nitro aws-lambda output in .output/ (server/ = Lambda zip, public/ = static assets)
+npx tsc --noEmit        # typecheck (no script)
+$B test                 # bun:test; one file: $B test src/server/repos.test.js
+$B run lint
+infra/deploy.sh [-auto-approve]   # build + terraform apply + sync .output/public to S3 (profile "snepling")
 ```
-Tests live next to the code in `src/lib/*.test.js` and import `bun:test`, so they only run under Bun.
-Visual check: `node ~/tools/qa-browser/shoot.mjs http://127.0.0.1:4010/ out.png` (see that tool's README).
+Tests are `*.test.js` next to the code and import `bun:test`. Visual check: `node ~/tools/qa-browser/shoot.mjs <url> out.png`.
+Local sign-in cannot be tested without Cognito: test auth against the deployed stack (headless browser with a throwaway
+Cognito user; delete it afterwards).
 
 ## Architecture
-**TanStack Start (SSR) + React 19 + Vite 8 + Tailwind 4 + shadcn/ui (new-york)**; imports use `@/` = `src/`.
-- `vite.config.ts` only calls `@lovable.dev/vite-tanstack-config`, which already wires TanStack Start, React,
-  Tailwind, tsconfig paths and **Nitro with Cloudflare as the default build target**. Do not add those plugins by hand
-  (duplicates break the app). The AWS work starts here: change the Nitro preset (`aws-lambda` or `node-server`).
-  `src/server.ts` is the SSR entry, wrapping TanStack's server entry with an error page.
-- Routes: file-based in `src/routes/`. `src/routeTree.gen.ts` is generated, do not edit. `_authenticated.*` routes are
-  the signed-in layout; `_authenticated.admin.*` is the admin area. See `src/routes/README.md` for routing rules.
-- Server logic: `src/lib/*.functions.ts` are `createServerFn` modules (spots, products, content, contact, learning,
-  members, alerts). Protected ones use `requireSupabaseAuth` from `src/integrations/supabase/auth-middleware.ts`;
-  the client attaches the token via `auth-attacher.ts`. `client.ts` (browser/anon) and `client.server.ts`
-  (service role, server only) are the two Supabase clients. These files are marked "automatically generated" by
-  Lovable, but they are plain source here and may be edited for the migration.
-- Data: Lovable Cloud = Supabase (Postgres + Auth + Storage). Authorization is **Postgres row-level security** using
-  `auth.uid()` and `public.has_role(uid, 'admin'|'editor')`, plus server-side role checks in `*.functions.ts`.
-  Schema = raw SQL in `drizzle/migrations/0000..0011`. `drizzle/schema.ts` and the `*_snapshot.json` files are empty
-  stubs, so the SQL files are the only schema source. Tables: profiles, user_roles, site_content, spots (`data` JSONB),
-  spot_submissions, products, learning_courses, contact_messages. Private buckets: `spot-photos`, `learning-videos`
-  (served by signed URLs).
-- Spots: demo data in `src/data/spots.ts` is merged with DB rows (DB wins by id). Content rules (admin/editor roles,
-  draft flag, moderation, signed URLs) are written down in `AGENTS.md`: read it before changing those features.
-- `src/lib/lovable-error-reporting.ts`, `error-capture.ts`, `cron-auth.ts` and `@lovable.dev/cloud-auth-js` are
-  Lovable-specific and need replacing or removing when leaving Lovable.
+TanStack Start (SSR) + React 19 + Vite 8 + Tailwind 4 + shadcn/ui. `@/` = `src/`. `vite.config.ts` uses Lovable's wrapper
+config (`@lovable.dev/vite-tanstack-config`, still needed for the build) with `nitro: { preset: "aws-lambda" }`; do not add
+TanStack/React/Tailwind plugins by hand (duplicates break the build).
+- **Routes:** `src/routes/` (file-based; `routeTree.gen.ts` is generated). `_authenticated.*` = signed-in layout, `_authenticated.admin.*` = admin.
+- **Server functions:** `src/lib/*.functions.ts` (`createServerFn`). Keep them thin: auth check, then call `src/server/repos.ts`.
+- **`src/server/`** is server-only (TanStack's import guard blocks it from browser code). A file that is bundled for the browser
+  (e.g. a middleware) must import it dynamically inside its `.server()` callback, as `src/lib/auth-middleware.ts` does.
+  - `db.ts`: one DynamoDB table `snepling-main` (pk = entity type, sk = id) behind a small `Db` interface; `memoryDb()` for tests/local.
+  - `repos.ts`: all business logic (spots + drafts, notes moderation, products, courses, messages, site text). Tested in `repos.test.js`.
+  - `session.ts`: Cognito ID/refresh tokens in httpOnly cookies (`sn_id`, `sn_rt`), JWT verification, refresh. Roles come from the
+    Cognito groups `admin` / `editor` in the token, so a role change shows after the next token refresh (15 min).
+  - `media.ts`: private S3 media bucket. `planUpload` / `canRead` are the permission rules (ported from the old storage policies);
+    uploads are presigned POSTs, reads are signed GET URLs. Keys are `<spot-photos|learning-videos>/<path>`.
+- Role helpers `src/lib/roles.ts` (pure); client session `src/lib/client-auth.ts` (`useSession`), uploads `src/lib/client-media.ts`.
+- Demo spots live in `src/data/spots.ts` and are merged with stored spots (stored wins by id). Product rules in `AGENTS.md` still apply.
+- `docs/legacy-supabase-schema/` is the old Postgres schema, kept for reference only.
 
-## Environment
-`.env` (gitignored, never commit) holds `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_PROJECT_ID` and the
-`VITE_` copies. Not yet provided: `SUPABASE_SERVICE_ROLE_KEY` (admin/member server functions need it),
-`LOVABLE_CRON_SECRET`, `LOVABLE_DB_MIGRATION_URL`. With the current `.env` the dev server reads the **live** Lovable
-Cloud data, so do not run write actions (submit, admin edits) against it while testing.
+## Infrastructure (`infra/`, Terraform, region il-central-1)
+One flat stack: DynamoDB, Cognito pool + client + groups, S3 `snepling-web-<acct>` (static assets) and `snepling-media-<acct>`
+(user media), Lambda `snepling-web` behind an **API Gateway HTTP API** (Lambda Function URLs do not exist in il-central-1),
+CloudFront (`/assets/*` from S3; everything else to the API, uncached, all cookies/query forwarded).
+- State: `s3://snepling-tfstate-180521634103/prod/terraform.tfstate`. Run Terraform with `AWS_PROFILE=snepling AWS_REGION=il-central-1`.
+- The machine's default role (`kehilot-deployer`) can only touch `kehilot-*`. `snepling` runs as `snepling-deployer-role`
+  (limited to `snepling-*`, no IAM-write). That role, `snepling-lambda-role` (the Lambda's role) and the one statement letting the
+  machine assume it are created by an account admin with `infra/bootstrap/setup-snepling-aws.sh` in CloudShell. **Any new AWS
+  service or permission means editing `infra/bootstrap/snepling-deployer.json` (or `snepling-lambda.json`) and asking the user to
+  re-run that script.** Do not try to work around the boundary.
+- DynamoDB table and Cognito pool have deletion protection.
+- Make someone an admin: `aws cognito-idp admin-add-user-to-group --user-pool-id <id> --username <email> --group-name admin`.
+- `SITE_ORIGINS` (comma list, Terraform var `extra_site_origins`) must hold the custom domain once it exists, for the CSRF check and media-bucket CORS.
 
 ## Gotchas
-- `AGENTS.md` carries a Lovable block: if the repo is ever reconnected to Lovable, never force-push or rewrite pushed
-  history. Leave that block as is.
-- Storage and user accounts do not move with the code: they need a separate export/import (see the migration goal).
+- Behind CloudFront the app sees the API Gateway hostname, not the public one. Never build absolute URLs from the request host.
+- Cookies set in a response are not readable by `getCookie` in the same request: build the session from the new token (see `signIn`).
+- The API Gateway endpoint is public and can be called directly (no CloudFront secret header); the contact form accepts anonymous posts.
+- Cognito's default email sender is capped at ~50 emails/day; the emailed sign-up code path has not been tested with a real mailbox.
+- `AGENTS.md` carries a Lovable block: if the repo is ever reconnected to Lovable, never rewrite pushed history.
