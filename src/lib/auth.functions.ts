@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { ConfirmSignUpCommand, InitiateAuthCommand, ResendConfirmationCodeCommand, RevokeTokenCommand, SignUpCommand } from "@aws-sdk/client-cognito-identity-provider";
 import { getCookie } from "@tanstack/react-start/server";
-import { REFRESH_COOKIE, clearSessionCookies, cognitoClient, cognitoConfig, readSession, setSessionCookies } from "@/server/session";
+import { REFRESH_COOKIE, clearSessionCookies, cognitoClient, cognitoConfig, readSession, sessionFromIdToken, setSessionCookies } from "@/server/session";
 
 export type PublicSession = { userId: string; email: string; username: string; isAdmin: boolean; isEditor: boolean };
 
@@ -35,8 +35,8 @@ export const signIn = createServerFn({ method: "POST" })
       const idToken = out.AuthenticationResult?.IdToken;
       if (!idToken) throw new Error("no token");
       setSessionCookies({ idToken, refreshToken: out.AuthenticationResult?.RefreshToken });
-      const session = await readSession();
-      if (!session) throw new Error("session not readable");
+      const session = await sessionFromIdToken(idToken);
+      if (!session) throw new Error("issued token failed verification");
       return { status: "ok", session };
     } catch (e) {
       if (e instanceof Error && e.name === "UserNotConfirmedException") return { status: "confirm" };

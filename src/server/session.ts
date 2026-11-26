@@ -41,6 +41,12 @@ async function verifyIdToken(token: string): Promise<Record<string, unknown> | n
   try { return (await verifier.verify(token)) as unknown as Record<string, unknown>; } catch { return null; }
 }
 
+/** The session for a freshly issued ID token (cookies set in this same response are not yet readable from the request). */
+export async function sessionFromIdToken(token: string): Promise<Session | null> {
+  const claims = await verifyIdToken(token);
+  return claims ? claimsToSession(claims) : null;
+}
+
 /** Stores the tokens of a successful sign-in. */
 export function setSessionCookies(tokens: { idToken: string; refreshToken?: string | undefined }) {
   setCookie(ID_COOKIE, tokens.idToken, cookieOptions(THIRTY_DAYS));
