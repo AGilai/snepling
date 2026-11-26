@@ -1,7 +1,8 @@
 import { createFileRoute, Link, Outlet, useNavigate, useLocation } from "@tanstack/react-router";
 import { LogOut, Home, ShieldCheck, LayoutGrid } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { supabase } from "@/integrations/supabase/client";
+import { signOut } from "@/lib/auth.functions";
+import { notifyAuthChanged } from "@/lib/client-auth";
 import { getManagerState } from "@/lib/content.functions";
 
 export const Route = createFileRoute("/_authenticated/admin")({
@@ -14,7 +15,7 @@ function AdminLayout() {
   const state = Route.useLoaderData();
   const nav = useNavigate();
   const location = useLocation();
-  async function logout() { await supabase.auth.signOut(); await nav({ to: "/", replace: true }); }
+  async function logout() { await signOut(); notifyAuthChanged(); await nav({ to: "/", replace: true }); }
   if (!state.isAdmin && (!state.isEditor || !(location.pathname === "/admin" || location.pathname === "/admin/" || location.pathname.startsWith("/admin/spots")))) return (
     <main className="grid min-h-screen place-items-center bg-background p-4"><section className="max-w-md rounded-lg border-2 bg-card p-6 text-center"><ShieldCheck className="mx-auto h-10 w-10 text-primary" /><h1 className="mt-3 font-display text-2xl">אין לחשבון זה הרשאת ניהול</h1><p className="mt-2 text-muted-foreground">הממשק זמין רק למנהל האתר.</p><Button asChild className="mt-4 min-h-12 w-full"><Link to="/">חזרה לאתר</Link></Button></section></main>
   );

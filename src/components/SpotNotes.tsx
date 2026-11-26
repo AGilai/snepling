@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { Star, MessageSquare, ImagePlus, Send, Plus } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
+import { useSession } from "@/lib/client-auth";
+import { uploadMedia } from "@/lib/client-media";
 import { createSubmission } from "@/lib/spots.functions";
 import { StoredImage, STORED_PREFIX } from "@/components/StoredImage";
 import { Button } from "@/components/ui/button";
@@ -11,14 +12,13 @@ type Note = { id: string; author_name: string; body: string; image_url: string |
 
 export function SpotNotes({ spotId, notes }: { spotId: string; notes: Note[] }) {
   const submit = useServerFn(createSubmission);
-  const [userId, setUserId] = useState<string | null>(null);
+  const userId = useSession().session?.userId ?? null;
   const [body, setBody] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [open, setOpen] = useState(false);
   const [rating, setRating] = useState(0);
-  useEffect(() => { supabase.auth.getSession().then(({ data }) => setUserId(data.session?.user.id ?? null)); }, []);
 
   async function send(e: React.FormEvent) {
     e.preventDefault();
@@ -28,10 +28,7 @@ export function SpotNotes({ spotId, notes }: { spotId: string; notes: Note[] }) 
       let imagePath: string | undefined;
       if (file) {
         if (!file.type.startsWith("image/")) throw new Error("ניתן לצרף קובצי תמונה בלבד.");
-        const path = `${userId}/${crypto.randomUUID()}.${file.name.split(".").pop()?.toLowerCase() || "jpg"}`;
-        const { error } = await supabase.storage.from("spot-photos").upload(path, file, { contentType: file.type });
-        if (error) throw new Error("העלאת התמונה נכשלה.");
-        imagePath = path;
+        imagePath = await uploadMedia("spot-photos", file);
       }
       await submit({ data: { spotId, body: body.trim(), imagePath, rating: rating || undefined } });
       setBody(""); setFile(null); setRating(0);

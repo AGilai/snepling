@@ -7,7 +7,7 @@ import { Plus, Save, Trash2, ImagePlus, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { supabase } from "@/integrations/supabase/client";
+import { uploadMedia } from "@/lib/client-media";
 import { REGIONS, DIFFICULTIES, type Spot, type Waterfall } from "@/data/spots";
 import { saveSpot } from "@/lib/spots.functions";
 import { LocationPicker } from "@/components/admin/LocationPicker";
@@ -40,9 +40,7 @@ export function SpotEditor({ initial }: { initial: Spot | null }) {
     setBusy(true);
     const added: string[] = [];
     for (const f of Array.from(files)) {
-      const path = `official/${crypto.randomUUID()}.${f.name.split(".").pop()?.toLowerCase() || "jpg"}`;
-      const { error } = await supabase.storage.from("spot-photos").upload(path, f, { contentType: f.type });
-      if (!error) added.push(STORED_PREFIX + path);
+      try { added.push(STORED_PREFIX + (await uploadMedia("spot-photos", f, { official: true }))); } catch { /* counted below */ }
     }
     setS((p) => ({ ...p, images: [...p.images, ...added] }));
     setMsg(added.length ? "התמונות הועלו — לחצו שמירה כטיוטה או פרסום." : "העלאת התמונות נכשלה.");
@@ -61,9 +59,8 @@ export function SpotEditor({ initial }: { initial: Spot | null }) {
           validateSpotVideo(f);
           const ext = f.name.split(".").pop()?.toLowerCase() || "mp4";
           const contentType = f.type || (ext === "webm" ? "video/webm" : ext === "mp4" ? "video/mp4" : "video/ogg");
-          const path = `official/${crypto.randomUUID()}.${ext}`;
-          const { error } = await supabase.storage.from("spot-photos").upload(path, f, { contentType });
-          if (error) throw new Error("ההעלאה נכשלה. ודאו שאתם מחוברים כמנהל או כעורך ונסו שוב.");
+          let path: string;
+          try { path = await uploadMedia("spot-photos", f, { official: true, contentType }); } catch { throw new Error("ההעלאה נכשלה. ודאו שאתם מחוברים כמנהל או כעורך ונסו שוב."); }
           added.push(STORED_PREFIX + path);
         } catch (e) { failed.push(`${f.name}: ${e instanceof Error ? e.message : "ההעלאה נכשלה."}`); }
       }
@@ -77,9 +74,7 @@ export function SpotEditor({ initial }: { initial: Spot | null }) {
   async function uploadAerial(f: File | undefined) {
     if (!f) return;
     setBusy(true);
-    const path = `official/${crypto.randomUUID()}.${f.name.split(".").pop()?.toLowerCase() || "jpg"}`;
-    const { error } = await supabase.storage.from("spot-photos").upload(path, f, { contentType: f.type });
-    if (error) setMsg("העלאת התמונה נכשלה."); else { set("aerialImage", STORED_PREFIX + path); setMsg("התמונה האווירית הועלתה — לחצו שמירה כטיוטה או פרסום."); }
+    try { set("aerialImage", STORED_PREFIX + (await uploadMedia("spot-photos", f, { official: true }))); setMsg("התמונה האווירית הועלתה — לחצו שמירה כטיוטה או פרסום."); } catch { setMsg("העלאת התמונה נכשלה."); }
     setBusy(false);
   }
 

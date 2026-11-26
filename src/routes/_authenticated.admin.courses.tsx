@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Textarea } from '@/components/ui/textarea';
 import { CourseVideo } from '@/components/CourseVideo';
-import { supabase } from '@/integrations/supabase/client';
+import { uploadMedia } from '@/lib/client-media';
 import { listAdminCourses, saveCourse, deleteCourse } from '@/lib/learning.functions';
 import { courseSchema, type CourseInput, type Course } from '@/lib/learning-schema';
 const options = { queryKey: ['admin-courses'], queryFn: () => listAdminCourses() };
@@ -25,7 +25,7 @@ function Courses() {
   async function upload(i: number, f?: File) {
     if (!f) return; if (!['video/mp4','video/webm','video/ogg'].includes(f.type)) { setMessage('בחרו סרטון MP4, WebM או Ogg.'); return; }
     setBusy(true); setMessage('מעלה סרטון…');
-    try { const path = `videos/${crypto.randomUUID()}.${f.type === 'video/mp4' ? 'mp4' : f.type === 'video/webm' ? 'webm' : 'ogg'}`; const { error } = await supabase.storage.from('learning-videos').upload(path, f, { contentType: f.type }); if (error) throw new Error(error.message.includes('size') ? 'הסרטון גדול מדי להעלאה.' : 'העלאת הסרטון נכשלה.'); lesson(i, 'video_path', path); setMessage('הסרטון הועלה.'); } catch (e) { setMessage(e instanceof Error ? e.message : 'העלאה נכשלה.'); } finally { setBusy(false); }
+    try { const path = await uploadMedia('learning-videos', f); lesson(i, 'video_path', path); setMessage('הסרטון הועלה.'); } catch (e) { setMessage(e instanceof Error ? e.message : 'העלאה נכשלה.'); } finally { setBusy(false); }
   }
   async function submit() { if (!editing) return; setBusy(true); setMessage(''); try { const valid = courseSchema.safeParse(editing); if (!valid.success) throw new Error('מלאו כותרת לקורס ולכל שיעור, והעלו סרטון לכל שיעור.'); await save({ data: valid.data }); setEditing(null); await refresh(); setMessage('הקורס נשמר.'); } catch (e) { setMessage(e instanceof Error ? e.message : 'שמירה נכשלה.'); } finally { setBusy(false); } }
   async function del(c: Course) { if (!confirm(`למחוק את הקורס „${c.title}”?`)) return; setBusy(true); try { await remove({ data: { id: c.id } }); await refresh(); setMessage('הקורס הוסר מהאתר.'); } catch { setMessage('מחיקה נכשלה.'); } finally { setBusy(false); } }

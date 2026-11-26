@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { supabase } from "@/integrations/supabase/client";
+import { readUrl } from "@/lib/client-media";
 
 /** Images stored in the private photo bucket are saved as "sp:<path>"; others are plain URLs. */
 export const STORED_PREFIX = "sp:";
@@ -11,7 +11,7 @@ export function useImageUrl(src: string | null | undefined) {
     if (!src) return setUrl(null);
     if (!src.startsWith(STORED_PREFIX)) return setUrl(src);
     let alive = true;
-    supabase.storage.from("spot-photos").createSignedUrl(src.slice(STORED_PREFIX.length), 3600).then(({ data }) => { if (alive) setUrl(data?.signedUrl ?? null); });
+    readUrl("spot-photos", src.slice(STORED_PREFIX.length)).then((u) => { if (alive) setUrl(u); });
     return () => { alive = false; };
   }, [src]);
   return url;

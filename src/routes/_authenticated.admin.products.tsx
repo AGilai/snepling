@@ -5,7 +5,7 @@ import { Plus, Save, Trash2, ImagePlus, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { supabase } from "@/integrations/supabase/client";
+import { uploadMedia } from "@/lib/client-media";
 import { listAllProducts, saveProduct, deleteProduct, type Product } from "@/lib/products.functions";
 import { StoredImage, STORED_PREFIX } from "@/components/StoredImage";
 
@@ -27,9 +27,7 @@ function Products() {
   async function upload(f: File | undefined) {
     if (!f) return;
     setBusy(true);
-    const path = `official/${crypto.randomUUID()}.${f.name.split(".").pop()?.toLowerCase() || "jpg"}`;
-    const { error } = await supabase.storage.from("spot-photos").upload(path, f, { contentType: f.type });
-    if (error) setMsg("העלאת התמונה נכשלה."); else set("image_url", STORED_PREFIX + path);
+    try { set("image_url", STORED_PREFIX + (await uploadMedia("spot-photos", f, { official: true }))); } catch (e) { setMsg(e instanceof Error ? e.message : "העלאת התמונה נכשלה."); }
     setBusy(false);
   }
   async function run(task: () => Promise<unknown>, ok: string) {
