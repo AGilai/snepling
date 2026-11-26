@@ -7,3 +7,7 @@ dist
 .env
 .env.*
 *.log
+
+infra/.terraform/
+infra/.build/
+infra/*.tfplan
