@@ -219,7 +219,7 @@ resource "aws_cloudfront_origin_access_control" "web" {
 locals {
   cache_disabled         = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad" # Managed-CachingDisabled
   cache_optimized        = "658327ea-f89d-4fab-a63d-7e88639e58f6" # Managed-CachingOptimized
-  all_viewer_except_host = "b689b0a8-53d0-43f2-90b3-39f2de6dcca1" # Managed-AllViewerExceptHostHeader
+  all_viewer_except_host = "b689b0a8-53d0-40ab-baf2-68738e2966ac" # Managed-AllViewerExceptHostHeader
   lambda_host            = "${aws_apigatewayv2_api.web.id}.execute-api.${var.region}.amazonaws.com"
 }
 
