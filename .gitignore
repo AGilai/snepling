@@ -1,0 +1,9 @@
+node_modules
+.output
+.wrangler
+.nitro
+.tanstack
+dist
+.env
+.env.*
+*.log

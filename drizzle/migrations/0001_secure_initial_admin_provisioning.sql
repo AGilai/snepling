@@ -1,0 +1,2 @@
+REVOKE EXECUTE ON FUNCTION public.claim_initial_admin() FROM authenticated;
+COMMENT ON FUNCTION public.claim_initial_admin() IS 'Initial administrator assignment is restricted to trusted backend provisioning; never callable by ordinary signed-in users.';

@@ -1,0 +1,1 @@
+ALTER TABLE public.spot_submissions ADD COLUMN rating smallint CHECK (rating BETWEEN 1 AND 5);

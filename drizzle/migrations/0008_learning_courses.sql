@@ -1,0 +1,10 @@
+CREATE TABLE public.learning_courses (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), title text NOT NULL, description text NOT NULL DEFAULT '', published boolean NOT NULL DEFAULT false, lessons jsonb NOT NULL DEFAULT '[]'::jsonb, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+GRANT SELECT ON public.learning_courses TO anon;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.learning_courses TO authenticated;
+GRANT ALL ON public.learning_courses TO service_role;
+ALTER TABLE public.learning_courses ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Published learning" ON public.learning_courses FOR SELECT TO anon, authenticated USING (published);
+CREATE POLICY "Admin learning" ON public.learning_courses FOR ALL TO authenticated USING (public.has_role(auth.uid(), 'admin')) WITH CHECK (public.has_role(auth.uid(), 'admin'));
+CREATE POLICY "Admin video uploads" ON storage.objects FOR INSERT TO authenticated WITH CHECK (bucket_id = 'learning-videos' AND public.has_role(auth.uid(), 'admin'));
+CREATE POLICY "Admin video management" ON storage.objects FOR ALL TO authenticated USING (bucket_id = 'learning-videos' AND public.has_role(auth.uid(), 'admin')) WITH CHECK (bucket_id = 'learning-videos' AND public.has_role(auth.uid(), 'admin'));
+CREATE POLICY "Published video playback" ON storage.objects FOR SELECT TO anon, authenticated USING (bucket_id = 'learning-videos' AND EXISTS (SELECT 1 FROM public.learning_courses c, jsonb_array_elements(c.lessons) l WHERE c.published AND l->>'video_path' = name));

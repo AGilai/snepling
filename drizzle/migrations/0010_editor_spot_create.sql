@@ -1,0 +1,1 @@
+CREATE POLICY "Editors insert spots" ON public.spots FOR INSERT TO authenticated WITH CHECK (public.has_role(auth.uid(), 'editor') AND created_by = auth.uid());

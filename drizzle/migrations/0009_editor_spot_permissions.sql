@@ -1,0 +1,3 @@
+CREATE POLICY "Editors update spots" ON public.spots FOR UPDATE TO authenticated USING (public.has_role(auth.uid(), 'editor')) WITH CHECK (public.has_role(auth.uid(), 'editor'));
+CREATE POLICY "Editors upload official photos" ON storage.objects FOR INSERT TO authenticated WITH CHECK (bucket_id = 'spot-photos' AND (storage.foldername(name))[1] = 'official' AND public.has_role(auth.uid(), 'editor'));
+CREATE POLICY "Editors read official photos" ON storage.objects FOR SELECT TO authenticated USING (bucket_id = 'spot-photos' AND (storage.foldername(name))[1] = 'official' AND public.has_role(auth.uid(), 'editor'));

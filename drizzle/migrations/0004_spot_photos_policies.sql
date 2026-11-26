@@ -1,0 +1,5 @@
+CREATE POLICY "Users upload own spot photos" ON storage.objects FOR INSERT TO authenticated WITH CHECK (bucket_id = 'spot-photos' AND (storage.foldername(name))[1] = auth.uid()::text);
+CREATE POLICY "Admins upload spot photos" ON storage.objects FOR INSERT TO authenticated WITH CHECK (bucket_id = 'spot-photos' AND public.has_role(auth.uid(),'admin'));
+CREATE POLICY "Owners and admins read spot photos" ON storage.objects FOR SELECT TO authenticated USING (bucket_id = 'spot-photos' AND ((storage.foldername(name))[1] = auth.uid()::text OR public.has_role(auth.uid(),'admin')));
+CREATE POLICY "Approved or official spot photos are viewable" ON storage.objects FOR SELECT TO anon, authenticated USING (bucket_id = 'spot-photos' AND ((storage.foldername(name))[1] = 'official' OR EXISTS (SELECT 1 FROM public.spot_submissions s WHERE s.image_url = storage.objects.name AND s.status = 'approved')));
+CREATE POLICY "Admins delete spot photos" ON storage.objects FOR DELETE TO authenticated USING (bucket_id = 'spot-photos' AND public.has_role(auth.uid(),'admin'));
