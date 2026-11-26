@@ -1,0 +1,179 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "Identity",
+      "Effect": "Allow",
+      "Action": [
+        "sts:GetCallerIdentity"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ReadOnlyDescribe",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:ListTables",
+        "dynamodb:DescribeLimits",
+        "lambda:ListFunctions",
+        "lambda:ListEventSourceMappings",
+        "lambda:GetAccountSettings",
+        "sqs:ListQueues",
+        "sns:ListTopics",
+        "logs:DescribeLogGroups",
+        "ssm:DescribeParameters",
+        "scheduler:ListSchedules",
+        "scheduler:ListScheduleGroups",
+        "cloudwatch:DescribeAlarms",
+        "budgets:ViewBudget",
+        "s3:ListAllMyBuckets",
+        "iam:ListRoles",
+        "iam:ListPolicies",
+        "iam:ListOpenIDConnectProviders",
+        "cognito-idp:ListUserPools",
+        "apigateway:GET",
+        "acm:ListCertificates",
+        "acm:DescribeCertificate",
+        "cloudfront:List*",
+        "cloudfront:Get*",
+        "account:GetRegionOptStatus",
+        "account:ListRegions",
+        "ec2:DescribeInstances"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "DynamoDB",
+      "Effect": "Allow",
+      "Action": "dynamodb:*",
+      "Resource": [
+        "arn:aws:dynamodb:*:ACCOUNT_ID:table/snepling-*",
+        "arn:aws:dynamodb:*:ACCOUNT_ID:table/snepling-*/*"
+      ]
+    },
+    {
+      "Sid": "Lambda",
+      "Effect": "Allow",
+      "Action": "lambda:*",
+      "Resource": [
+        "arn:aws:lambda:*:ACCOUNT_ID:function:snepling-*",
+        "arn:aws:lambda:*:ACCOUNT_ID:event-source-mapping:*"
+      ]
+    },
+    {
+      "Sid": "LambdaEventSourceMappings",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:CreateEventSourceMapping",
+        "lambda:GetEventSourceMapping",
+        "lambda:UpdateEventSourceMapping",
+        "lambda:DeleteEventSourceMapping"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "S3",
+      "Effect": "Allow",
+      "Action": "s3:*",
+      "Resource": [
+        "arn:aws:s3:::snepling-*",
+        "arn:aws:s3:::snepling-*/*"
+      ]
+    },
+    {
+      "Sid": "Logs",
+      "Effect": "Allow",
+      "Action": "logs:*",
+      "Resource": [
+        "arn:aws:logs:*:ACCOUNT_ID:log-group:/aws/lambda/snepling-*",
+        "arn:aws:logs:*:ACCOUNT_ID:log-group:/aws/lambda/snepling-*:*",
+        "arn:aws:logs:*:ACCOUNT_ID:log-group:/snepling/*",
+        "arn:aws:logs:*:ACCOUNT_ID:log-group:/snepling/*:*"
+      ]
+    },
+    {
+      "Sid": "Ssm",
+      "Effect": "Allow",
+      "Action": "ssm:*",
+      "Resource": "arn:aws:ssm:*:ACCOUNT_ID:parameter/snepling/*"
+    },
+    {
+      "Sid": "Alarms",
+      "Effect": "Allow",
+      "Action": "cloudwatch:*",
+      "Resource": "arn:aws:cloudwatch:*:ACCOUNT_ID:alarm:snepling-*"
+    },
+    {
+      "Sid": "Budgets",
+      "Effect": "Allow",
+      "Action": "budgets:*",
+      "Resource": "arn:aws:budgets::ACCOUNT_ID:budget/snepling-*"
+    },
+    {
+      "Sid": "CloudFrontGlobal",
+      "Effect": "Allow",
+      "Action": "cloudfront:*",
+      "Resource": "*"
+    },
+    {
+      "Sid": "Route53ReadZones",
+      "Effect": "Allow",
+      "Action": [
+        "route53:ListHostedZones",
+        "route53:ListHostedZonesByName",
+        "route53:GetChange"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "RegionLimitedServices",
+      "Effect": "Allow",
+      "Action": [
+        "cognito-idp:*",
+        "acm:*"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": [
+            "il-central-1",
+            "us-east-1"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "ReadOwnRoles",
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetRole",
+        "iam:ListAttachedRolePolicies"
+      ],
+      "Resource": [
+        "arn:aws:iam::ACCOUNT_ID:role/snepling/snepling-lambda-role"
+      ]
+    },
+    {
+      "Sid": "PassLambdaRoleToLambda",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::ACCOUNT_ID:role/snepling/snepling-lambda-role",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "lambda.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "Route53SneplingZoneOnly",
+      "Effect": "Allow",
+      "Action": [
+        "route53:GetHostedZone",
+        "route53:ListResourceRecordSets",
+        "route53:ChangeResourceRecordSets",
+        "route53:ListTagsForResource"
+      ],
+      "Resource": "arn:aws:route53:::hostedzone/SNEPLING_ZONE_ID"
+    }
+  ]
+}
