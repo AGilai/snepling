@@ -142,7 +142,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "media" {
   }
 }
 
-# ── the server (one Lambda behind a Function URL) ───────────────────────────────────────────
+# ── the server (one Lambda behind an API Gateway HTTP API) ───────────────────────────────────────────
 data "archive_file" "server" {
   type        = "zip"
   source_dir  = "${path.module}/../.output/server"
@@ -177,26 +177,35 @@ resource "aws_lambda_function" "web" {
   depends_on = [aws_cloudwatch_log_group.web]
 }
 
-resource "aws_lambda_function_url" "web" {
-  function_name      = aws_lambda_function.web.function_name
-  authorization_type = "NONE"
+# Lambda Function URLs are not available in il-central-1, so an API Gateway HTTP API fronts the Lambda
+# (same approach as kehilot). It is public; the app does its own authentication.
+resource "aws_apigatewayv2_api" "web" {
+  name          = "snepling-web"
+  protocol_type = "HTTP"
 }
-
-# A public Function URL needs both permissions. (CloudFront cannot sign POST bodies for a Lambda origin,
-# so the URL is public; the app does its own authentication.)
-resource "aws_lambda_permission" "url_invoke" {
-  statement_id           = "FunctionURLAllowPublicAccess"
-  action                 = "lambda:InvokeFunctionUrl"
-  function_name          = aws_lambda_function.web.function_name
-  principal              = "*"
-  function_url_auth_type = "NONE"
+resource "aws_apigatewayv2_integration" "web" {
+  api_id                 = aws_apigatewayv2_api.web.id
+  integration_type       = "AWS_PROXY"
+  integration_uri        = aws_lambda_function.web.invoke_arn
+  payload_format_version = "2.0"
+  timeout_milliseconds   = 30000
 }
-resource "aws_lambda_permission" "url_invoke_function" {
-  statement_id             = "FunctionURLAllowInvokeAction"
-  action                   = "lambda:InvokeFunction"
-  function_name            = aws_lambda_function.web.function_name
-  principal                = "*"
-  invoked_via_function_url = true
+resource "aws_apigatewayv2_route" "web" {
+  api_id    = aws_apigatewayv2_api.web.id
+  route_key = "$default"
+  target    = "integrations/${aws_apigatewayv2_integration.web.id}"
+}
+resource "aws_apigatewayv2_stage" "web" {
+  api_id      = aws_apigatewayv2_api.web.id
+  name        = "$default"
+  auto_deploy = true
+}
+resource "aws_lambda_permission" "apigw" {
+  statement_id  = "AllowApiGatewayInvoke"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.web.function_name
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_apigatewayv2_api.web.execution_arn}/*/*"
 }
 
 # ── CloudFront: /assets/* from S3 (cached for a year), everything else from the Lambda (never cached) ──
@@ -211,7 +220,7 @@ locals {
   cache_disabled         = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad" # Managed-CachingDisabled
   cache_optimized        = "658327ea-f89d-4fab-a63d-7e88639e58f6" # Managed-CachingOptimized
   all_viewer_except_host = "b689b0a8-53d0-43f2-90b3-39f2de6dcca1" # Managed-AllViewerExceptHostHeader
-  lambda_host            = replace(replace(aws_lambda_function_url.web.function_url, "https://", ""), "/", "")
+  lambda_host            = "${aws_apigatewayv2_api.web.id}.execute-api.${var.region}.amazonaws.com"
 }
 
 resource "aws_cloudfront_distribution" "site" {

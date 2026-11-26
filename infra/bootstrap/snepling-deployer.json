@@ -130,7 +130,8 @@
       "Effect": "Allow",
       "Action": [
         "cognito-idp:*",
-        "acm:*"
+        "acm:*",
+        "apigateway:*"
       ],
       "Resource": "*",
       "Condition": {

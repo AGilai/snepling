@@ -1,7 +1,7 @@
 # snepling infrastructure (Terraform, il-central-1)
 
 One flat stack: DynamoDB table, Cognito user pool, two private S3 buckets (web assets, user media), one Lambda
-(the server-rendered app) behind a Function URL, and CloudFront in front. Expected cost at hobby scale: cents a month.
+(the server-rendered app) behind an API Gateway HTTP API (Function URLs do not exist in il-central-1), and CloudFront in front. Expected cost at hobby scale: cents a month.
 
 - `bootstrap/` – one-time IAM setup run by an account administrator (see its README).
 - `deploy.sh` – builds the app, applies Terraform, syncs `.output/public` to the web bucket.
