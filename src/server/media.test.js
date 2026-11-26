@@ -27,6 +27,17 @@ describe("planUpload", () => {
   });
 });
 
+describe("content types", () => {
+  it("rejects svg and other image look-alikes", () => {
+    expect(() => planUpload({ bucket: "spot-photos", official: false, contentType: "image/svg+xml", ext: "png" }, sess(), id)).toThrow();
+  });
+  it("serves by extension, unknown as octet-stream", async () => {
+    const { contentTypeFor } = await import("./media");
+    expect(contentTypeFor("u1/a.PNG")).toBe("image/png");
+    expect(contentTypeFor("official/a.html")).toBe("application/octet-stream");
+  });
+});
+
 describe("canRead", () => {
   it("official photos are public; own and admin files are private", async () => {
     const db = memoryDb();

@@ -20,8 +20,12 @@ const errorMiddleware = createMiddleware().server(async ({ next }) => {
 // Start installs this automatically when src/start.ts is absent; defining the
 // file opts out, so re-add it explicitly to keep server functions protected
 // from cross-site requests.
+// Behind CloudFront the app sees the Lambda's hostname, so the request's own origin never matches the
+// browser's Origin. Browsers that send Sec-Fetch-Site are fine; for the rest, SITE_ORIGINS lists the public origins.
+const siteOrigins = (process.env["SITE_ORIGINS"] ?? "").split(",").map((o) => o.trim()).filter(Boolean);
 const csrfMiddleware = createCsrfMiddleware({
   filter: (ctx) => ctx.handlerType === "serverFn",
+  ...(siteOrigins.length ? { origin: siteOrigins } : {}),
 });
 
 export const startInstance = createStart(() => ({

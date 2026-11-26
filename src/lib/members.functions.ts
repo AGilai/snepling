@@ -17,22 +17,26 @@ async function groupMemberIds(group: 'admin' | 'editor'): Promise<Set<string>> {
   return ids;
 }
 
+async function allUsers() {
+  const users = []; let token: string | undefined;
+  do {
+    const out = await cognitoClient().send(new ListUsersCommand({ UserPoolId: cognitoConfig().userPoolId, Limit: 60, PaginationToken: token }));
+    users.push(...(out.Users ?? [])); token = out.PaginationToken;
+  } while (token);
+  return users;
+}
+
 export const listMembers = createServerFn({ method: 'GET' }).middleware([requireAuth]).inputValidator((d) => z.object({ page: z.number().int().min(1).max(100000) }).parse(d)).handler(async ({ data, context }) => {
   requireAdmin(context);
-  const PER_PAGE = 50; let token: string | undefined; let out;
-  try {
-    for (let p = 1; p <= data.page; p++) {
-      out = await cognitoClient().send(new ListUsersCommand({ UserPoolId: cognitoConfig().userPoolId, Limit: PER_PAGE, PaginationToken: token }));
-      token = out.PaginationToken;
-      if (!token && p < data.page) { out = undefined; break; }
-    }
-  } catch { throw new Error('טעינת הנרשמים נכשלה.'); }
+  const PER_PAGE = 50;
+  let all; try { all = await allUsers(); } catch { throw new Error('טעינת הנרשמים נכשלה.'); }
+  all.sort((a, b) => (b.UserCreateDate?.getTime() ?? 0) - (a.UserCreateDate?.getTime() ?? 0));
   const [admins, editors] = await Promise.all([groupMemberIds('admin'), groupMemberIds('editor')]);
-  const users = (out?.Users ?? []).map((u) => {
+  const users = all.slice((data.page - 1) * PER_PAGE, data.page * PER_PAGE).map((u) => {
     const id = attr(u.Attributes, 'sub') || u.Username || '';
     return { id, isAdmin: admins.has(id), isEditor: editors.has(id), username: attr(u.Attributes, 'name').slice(0, 200), email: attr(u.Attributes, 'email'), created_at: u.UserCreateDate?.toISOString() ?? '', confirmed: u.UserStatus === 'CONFIRMED', last_sign_in_at: null as string | null };
   });
-  return { users, total: (data.page - 1) * PER_PAGE + users.length + (token ? 1 : 0) };
+  return { users, total: all.length };
 });
 
 export const setEditorRole = createServerFn({ method: 'POST' }).middleware([requireAuth]).inputValidator((d) => z.object({ userId: z.string().uuid(), enabled: z.boolean() }).parse(d)).handler(async ({ data, context }) => {

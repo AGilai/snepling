@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 export const Route = createFileRoute("/login")({
-  validateSearch: (search: Record<string, unknown>) => ({ next: typeof search['next'] === "string" && search['next'].startsWith("/") ? search['next'] : "/" }),
+  validateSearch: (search: Record<string, unknown>) => ({ next: typeof search['next'] === "string" && /^\/(?![\/\\])/.test(search['next']) ? search['next'] : "/" }),
   head: () => ({ meta: [{ title: "כניסה – סנפלינג ישראל" },{ name: "description", content: "כניסה והרשמה לסנפלינג ישראל — להוספת הערות ותמונות למסלולים." },{ property: "og:title", content: "כניסה – סנפלינג ישראל" },{ property: "og:description", content: "כניסה לחשבון בסנפלינג ישראל." },{ property: "og:type", content: "website" },{ name: "twitter:card", content: "summary" }] }),
   component: AdminLogin,
 });

@@ -62,7 +62,7 @@ resource "aws_cognito_user_pool_client" "web" {
   explicit_auth_flows           = ["ALLOW_USER_PASSWORD_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"]
   prevent_user_existence_errors = "ENABLED"
   enable_token_revocation       = true
-  id_token_validity             = 60
+  id_token_validity             = 15 # roles come from this token, so a role change shows within 15 minutes
   access_token_validity         = 60
   refresh_token_validity        = 30
   token_validity_units {
@@ -96,7 +96,8 @@ resource "aws_s3_bucket_public_access_block" "web" {
   restrict_public_buckets = true
 }
 resource "aws_s3_bucket_policy" "web" {
-  bucket = aws_s3_bucket.web.id
+  bucket     = aws_s3_bucket.web.id
+  depends_on = [aws_s3_bucket_public_access_block.web]
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -170,6 +171,7 @@ resource "aws_lambda_function" "web" {
       MEDIA_BUCKET         = aws_s3_bucket.media.bucket
       COGNITO_USER_POOL_ID = aws_cognito_user_pool.users.id
       COGNITO_CLIENT_ID    = aws_cognito_user_pool_client.web.id
+      SITE_ORIGINS         = join(",", var.extra_site_origins)
     }
   }
   depends_on = [aws_cloudwatch_log_group.web]

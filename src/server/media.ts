@@ -13,6 +13,7 @@ export type MediaBucket = "spot-photos" | "learning-videos";
 const MB = 1024 * 1024;
 const VIDEO_TYPES: Record<string, string> = { "video/mp4": "mp4", "video/webm": "webm", "video/ogg": "ogg" };
 const IMAGE_EXT = /^(jpe?g|png|webp|gif|heic|heif|avif)$/;
+const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif", "image/avif"]);
 
 export type UploadPlan = { path: string; maxBytes: number; contentType: string };
 
@@ -20,7 +21,7 @@ export type UploadPlan = { path: string; maxBytes: number; contentType: string }
 export function planUpload(input: { bucket: MediaBucket; official: boolean; contentType: string; ext: string }, session: Session, newId: () => string = () => crypto.randomUUID()): UploadPlan {
   const type = input.contentType.toLowerCase();
   const ext = input.ext.toLowerCase().replace(/^\./, "");
-  const isImage = type.startsWith("image/") && IMAGE_EXT.test(ext);
+  const isImage = IMAGE_TYPES.has(type) && IMAGE_EXT.test(ext);
   const videoExt = VIDEO_TYPES[type];
   if (input.bucket === "learning-videos") {
     if (!session.isAdmin) throw new Error("אין הרשאה להעלות סרטונים.");
@@ -67,6 +68,11 @@ export async function presignedUpload(bucket: MediaBucket, plan: UploadPlan) {
     Fields: { "Content-Type": plan.contentType },
   });
 }
+const TYPE_BY_EXT: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", heic: "image/heic", heif: "image/heif", avif: "image/avif", mp4: "video/mp4", webm: "video/webm", ogg: "video/ogg" };
+/** Served content type comes from the file extension we chose at upload, never from what the uploader claimed. */
+export const contentTypeFor = (path: string) => TYPE_BY_EXT[path.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream";
+
 export async function signedReadUrl(bucket: MediaBucket, path: string, seconds = 3600): Promise<string> {
-  return getSignedUrl(client(), new GetObjectCommand({ Bucket: mediaConfig(), Key: keyOf(bucket, path) }), { expiresIn: seconds });
+  // Never let the browser render an uploaded file as a page: always download-as-attachment unless it is plain media.
+  return getSignedUrl(client(), new GetObjectCommand({ Bucket: mediaConfig(), Key: keyOf(bucket, path), ResponseContentDisposition: "inline", ResponseContentType: contentTypeFor(path) }), { expiresIn: seconds });
 }
