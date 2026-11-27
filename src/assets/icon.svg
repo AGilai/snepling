@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <clipPath id="r"><rect width="512" height="512" rx="112"/></clipPath>
+  <g clip-path="url(#r)">
+  <rect width="512" height="512" fill="#B8531A"/>
+  <!-- far (left) canyon wall, lower -->
+  <path fill="#2B4A31" d="M0 262 L104 262 L158 330 L128 412 L176 512 L0 512 Z"/>
+  <!-- near (right) cliff with overhanging lip -->
+  <path fill="#2B4A31" d="M512 96 L232 96 L264 128 L336 176 L368 264 L346 376 L380 512 L512 512 Z"/>
+  <!-- rope -->
+  <path fill="none" stroke="#FAF6EE" stroke-width="48" stroke-linecap="round" d="M248 100 L248 424"/>
+  <!-- abseiler: head, torso leaning back, legs braced on the wall -->
+  <circle cx="184" cy="232" r="44" fill="#FAF6EE"/>
+  <path fill="none" stroke="#FAF6EE" stroke-width="56" stroke-linecap="round" stroke-linejoin="round" d="M204 304 L246 368 L344 332"/>
+  </g>
+</svg>
