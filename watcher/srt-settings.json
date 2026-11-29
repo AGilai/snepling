@@ -1,0 +1,23 @@
+{
+  "network": {
+    "allowedDomains": [],
+    "deniedDomains": []
+  },
+  "filesystem": {
+    "denyRead": [
+      "/home/ubuntu/.aws",
+      "/home/ubuntu/.ssh",
+      "/home/ubuntu/.claude/.credentials.json"
+    ],
+    "allowWrite": [
+      "/home/ubuntu/work/snepling-agent",
+      "/home/ubuntu/.local/state/change-watch/run",
+      "/tmp"
+    ],
+    "denyWrite": []
+  },
+  "ripgrep": {
+    "command": "/home/ubuntu/.local/share/claude/versions/2.1.332",
+    "argv0": "rg"
+  }
+}
