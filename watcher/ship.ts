@@ -21,7 +21,10 @@ export type Paths = {
   repoUrl: string;
 };
 
-export function defaultPaths(watcherDir: string): Paths {
+/** Where `watcher/install.sh` puts the pinned bundle and config. Everything the watcher runs or reads at runtime lives here, never in the owner checkout. */
+export const PINNED_DIR = join(homedir(), ".local/share/change-watch");
+
+export function defaultPaths(pinned: string = PINNED_DIR): Paths {
   const home = homedir();
   const state = join(home, ".local/state/change-watch");
   return {
@@ -31,9 +34,9 @@ export function defaultPaths(watcherDir: string): Paths {
     deploy: join(home, "work/snepling-deploy"),
     lock: join(state, "deploy.lock"),
     bun: join(home, "tools/bun/node_modules/.bin/bun"),
-    srtConfig: join(watcherDir, "srt-settings.json"),
-    agentSettings: join(watcherDir, "agent-settings.json"),
-    chatCli: join(watcherDir, "chat-cli.ts"),
+    srtConfig: join(pinned, "srt-settings.json"),
+    agentSettings: join(pinned, "agent-settings.json"),
+    chatCli: join(pinned, "chat-cli.js"),
     repoUrl: "git@github-snepling:AGilai/snepling.git",
   };
 }
@@ -209,7 +212,17 @@ export const CHANGELOG = "docs/agent-changes.md";
 /** `git revert --no-commit` in the (reset) deploy checkout; a conflict aborts and throws. The change log is kept as it was. */
 export async function revertInDeploy(d: ShipDeps, sha: string): Promise<void> {
   if (!/^[0-9a-f]{7,40}$/.test(sha)) throw new ShipError("bad commit id");
-  const r = await d.exec(["git", "revert", "--no-edit", "--no-commit", sha], { cwd: d.paths.deploy, env: toolEnv(d) });
+  const env = toolEnv(d);
+  let r = await d.exec(["git", "revert", "--no-edit", "--no-commit", sha], { cwd: d.paths.deploy, env });
+  if (r.code !== 0) {
+    // The change log is append-only and every change touches its tail, so reverting an older change conflicts there. Keep it as it was.
+    const un = await d.exec(["git", "diff", "--name-only", "--diff-filter=U"], { cwd: d.paths.deploy, env });
+    const conflicted = un.stdout.split("\n").map((l) => l.trim()).filter(Boolean);
+    if (un.code === 0 && conflicted.length === 1 && conflicted[0] === CHANGELOG) {
+      const co = await d.exec(["git", "checkout", "HEAD", "--", CHANGELOG], { cwd: d.paths.deploy, env });
+      if (co.code === 0) r = { code: 0, stdout: "", stderr: "" };
+    }
+  }
   if (r.code !== 0) {
     await d.exec(["git", "revert", "--abort"], { cwd: d.paths.deploy, env: toolEnv(d) });
     await d.exec(["git", "reset", "--hard", "origin/main"], { cwd: d.paths.deploy, env: toolEnv(d) });
@@ -271,9 +284,10 @@ export async function deployCommit(
   }
 
   try {
-    await tf(["apply", "-input=false", planFile]);
+    // Assets first (no --delete: old hashed files stay for open tabs), so the new Lambda never references an asset that is not uploaded yet.
     const bucket = (await tf(["output", "-raw", "web_bucket"])).stdout.trim();
     await must(d, ["aws", "s3", "sync", ".output/public", `s3://${bucket}`, "--no-follow-symlinks", "--cache-control", "public,max-age=31536000,immutable", "--only-show-errors"], { cwd: dir, env, timeoutMs: 15 * 60_000 }, "s3 sync");
+    await tf(["apply", "-input=false", planFile]);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     throw new ShipError(`הקוד כבר נדחף ל-git (commit ${sha.slice(0, 8)}) אבל הפריסה נכשלה: ${msg}. האתר וה-git לא מסונכרנים.`, true, sha);
