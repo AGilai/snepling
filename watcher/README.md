@@ -55,3 +55,7 @@ deploy checkout `~/work/snepling-deploy` (reset to origin/main and freshly insta
 run dir `~/.local/state/change-watch/run/` (spool, `data-changes.json`, `content/`, `tmp/`; wiped per run). The agent's diff against origin/main is carried into the
 deploy checkout as a patch, re-checked (`bun test`, `npx tsc --noEmit`, `bun run build`) inside srt, committed as the bot, pushed, then terraform (plan must be Lambda code only) and S3 sync run
 from `ship.ts` (not `infra/deploy.sh`). Undo = `git revert --no-commit` + the same checks/deploy, no agent.
+
+Fix round 1: installs use `--backend=copyfile` and fail if any node_modules file has nlink > 1 (no inodes shared with the bun cache); `.output` is refused if it holds a
+symlink or other non-regular file; the plan check (address `aws_lambda_function.web`, Lambda code only) runs BEFORE commit/push, apply and S3 sync (`--no-follow-symlinks`) after.
+Known, left as is: terraform may rewrite `infra/.terraform.lock.hcl` locally on init (not committed; commits only contain allowed paths).

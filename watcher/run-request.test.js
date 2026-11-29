@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { memoryDb } from "../src/server/db.ts";
 import { postUserMessage, requestUndo, updateRequest } from "../src/server/change-chat.ts";
-import { allowedPath, planOnlyLambdaCode, sessionFor, makeRunner, agentEnv, claudeArgv, FAILED_CARD } from "./run-request.ts";
+import { allowedPath, planOnlyLambdaCode, sessionFor, makeRunner, agentEnv, claudeArgv, FAILED_CARD, FAILED_CARD_PARTIAL } from "./run-request.ts";
+import { findHardlink } from "./ship.ts";
+import { symlinkSync, writeFileSync as wf } from "node:fs";
 
 const now = new Date("2026-12-07T12:00:00+02:00");
 
@@ -19,24 +21,34 @@ describe("allowedPath", () => {
   });
 });
 
-const plan = (rcs) => JSON.stringify({ resource_changes: rcs });
-const lambdaUpdate = (before, after, unknown = {}) => ({ type: "aws_lambda_function", change: { actions: ["update"], before, after, after_unknown: unknown } });
+const plan = (rcs) => JSON.stringify({ format_version: "1.2", resource_changes: rcs });
+// Shape of a real `terraform show -json`: address + nested per-element after_unknown placeholders.
+const lambdaUpdate = (before, after, unknown = {}, address = "aws_lambda_function.web") => ({
+  address, mode: "managed", type: "aws_lambda_function", name: address.split(".")[1],
+  change: { actions: ["update"], before, after, after_unknown: { architectures: [false], environment: [{ variables: {} }], vpc_config: [], ...unknown } },
+});
 describe("planOnlyLambdaCode", () => {
-  test("lambda code only", () => {
-    const b = { function_name: "w", source_code_hash: "a", filename: "x", last_modified: "1", memory_size: 1024 };
+  const b = { function_name: "w", source_code_hash: "a", code_sha256: "a", filename: "x", last_modified: "1", memory_size: 1024, environment: [{ variables: { A: "1" } }] };
+  test("real-shaped lambda code update", () => {
     expect(planOnlyLambdaCode(plan([
-      lambdaUpdate(b, { ...b, source_code_hash: "b", last_modified: "2" }, { last_modified: true, version: true }),
-      { type: "aws_s3_bucket", change: { actions: ["no-op"] } },
+      lambdaUpdate(b, { ...b, source_code_hash: "b", code_sha256: "b", last_modified: "2" }, { last_modified: true, version: true, code_sha256: true, source_code_size: true }),
+      { address: "aws_s3_bucket.web", type: "aws_s3_bucket", change: { actions: ["no-op"] } },
+      { address: "data.archive_file.server", type: "archive_file", change: { actions: ["read"] } },
     ]))).toBe(true);
   });
+  test("a nested unknown on a real attribute is a change", () => {
+    expect(planOnlyLambdaCode(plan([lambdaUpdate(b, b, { environment: [{ variables: { SECRET: true } }] })]))).toBe(false);
+  });
+  test("another lambda is rejected even with a code-only change", () => {
+    expect(planOnlyLambdaCode(plan([lambdaUpdate(b, { ...b, source_code_hash: "b" }, {}, "aws_lambda_function.other")]))).toBe(false);
+  });
   test("lambda config change is not code only", () => {
-    const b = { source_code_hash: "a", memory_size: 1024 };
     expect(planOnlyLambdaCode(plan([lambdaUpdate(b, { ...b, memory_size: 2048 })]))).toBe(false);
   });
   test("added resource, iam, delete", () => {
-    expect(planOnlyLambdaCode(plan([{ type: "aws_s3_bucket", change: { actions: ["create"] } }]))).toBe(false);
-    expect(planOnlyLambdaCode(plan([{ type: "aws_iam_role_policy", change: { actions: ["update"], before: {}, after: { policy: "x" } } }]))).toBe(false);
-    expect(planOnlyLambdaCode(plan([{ type: "aws_lambda_function", change: { actions: ["delete", "create"], before: {}, after: {} } }]))).toBe(false);
+    expect(planOnlyLambdaCode(plan([{ address: "aws_s3_bucket.x", type: "aws_s3_bucket", change: { actions: ["create"] } }]))).toBe(false);
+    expect(planOnlyLambdaCode(plan([{ address: "aws_iam_role_policy.x", type: "aws_iam_role_policy", change: { actions: ["update"], before: {}, after: { policy: "x" } } }]))).toBe(false);
+    expect(planOnlyLambdaCode(plan([{ address: "aws_lambda_function.web", type: "aws_lambda_function", change: { actions: ["delete", "create"], before: {}, after: {} } }]))).toBe(false);
   });
   test("garbage", () => {
     expect(planOnlyLambdaCode("nope")).toBe(false);
@@ -92,7 +104,7 @@ function setup(opt = {}) {
   const calls = [];
   const cfg = {
     tracked: [], untracked: [], patch: "diff --git a/src/a.ts b/src/a.ts\n", deployChanged: undefined,
-    plan: plan([lambdaUpdate({ source_code_hash: "a" }, { source_code_hash: "b" })]),
+    plan: plan([lambdaUpdate({ source_code_hash: "a" }, { source_code_hash: "b" }, { last_modified: true })]),
     fail: (argv) => false, // return {code, stderr} to make a call fail
     ...opt.cfg,
   };
@@ -251,9 +263,10 @@ describe("runRequest (change)", () => {
     const idx = (pred) => lines.findIndex(pred);
     const test = idx((l) => l.endsWith("-c bun test")), tsc = idx((l) => l.endsWith("npx tsc --noEmit")), build = idx((l) => l.endsWith("bun run build"));
     const commit = idx((l) => l.includes(" commit ")), push = idx((l) => l.startsWith("git push origin HEAD:main"));
-    const plan = idx((l) => l.includes("terraform") && l.includes(" plan ")), apl = idx((l) => l.includes("terraform") && l.includes(" apply ")), sync = idx((l) => l.startsWith("aws s3 sync"));
+    const init = idx((l) => l.includes("terraform") && l.includes(" init ")), plan = idx((l) => l.includes("terraform") && l.includes(" plan ")), show = idx((l) => l.includes("terraform") && l.includes(" show ")), apl = idx((l) => l.includes("terraform") && l.includes(" apply ")), sync = idx((l) => l.startsWith("aws s3 sync"));
     expect(test).toBeGreaterThan(-1);
-    expect([test, tsc, build, commit, push, plan, apl, sync].every((v, i, a) => i === 0 || v > a[i - 1])).toBe(true);
+    expect(lines[sync]).toContain("--no-follow-symlinks");
+    expect([test, tsc, build, init, plan, show, commit, push, apl, sync].every((v, i, a) => i === 0 || v > a[i - 1])).toBe(true);
     expect(s.calls[commit].argv.join(" ")).toContain("user.name=Snepling change bot");
     expect(s.calls[commit].argv.join(" ")).toContain(`Change chat: הוספתי קובץ (${req.id})`);
     expect(s.calls[sync].env.AWS_PROFILE).toBe("snepling");
@@ -303,23 +316,113 @@ describe("runRequest (change)", () => {
     expect(has(s.calls, (l) => l.includes(" commit ") || l.startsWith("git push"))).toBe(false);
   });
 
-  test("push rejected: failed 'try again', no terraform", async () => {
+  test("push rejected: failed 'try again', no apply, no s3, no commit stored", async () => {
     const s = setup({ cfg: { tracked: ["src/a.ts"], fail: (argv) => argv[1] === "push" ? { stderr: "rejected" } : false } });
     const db = memoryDb();
     const req = await mkReq(db);
     expect(await s.runner(req, ctxFor(db, s.paths))).toBe("failed");
     await expectFailedCleanly(db, req, s, "try again");
-    expect(has(s.calls, (l) => l.startsWith("terraform") || l.startsWith("aws"))).toBe(false);
+    expect(has(s.calls, (l) => (l.startsWith("terraform") && l.includes(" apply ")) || l.startsWith("aws"))).toBe(false);
+    expect((await db.get("CHANGE", req.id)).commit).toBeUndefined();
   });
 
-  test("plan changes more than the Lambda code: failed before apply, error says git is ahead", async () => {
-    const s = setup({ cfg: { tracked: ["src/a.ts"], plan: plan([{ type: "aws_s3_bucket", change: { actions: ["create"] } }]) } });
+  test("plan changes more than the Lambda code: failed before commit and push", async () => {
+    const s = setup({ cfg: { tracked: ["src/a.ts"], plan: plan([{ address: "aws_s3_bucket.x", type: "aws_s3_bucket", change: { actions: ["create"] } }]) } });
     const db = memoryDb();
     const req = await mkReq(db);
     expect(await s.runner(req, ctxFor(db, s.paths))).toBe("failed");
-    await expectFailedCleanly(db, req, s, "לא מסונכרנים");
-    expect(has(s.calls, (l) => l.includes("terraform") && l.includes(" apply "))).toBe(false);
-    expect(has(s.calls, (l) => l.startsWith("aws s3 sync"))).toBe(false);
+    await expectFailedCleanly(db, req, s, "Lambda code");
+    expect(has(s.calls, (l) => l.includes(" commit ") || l.startsWith("git push") || (l.includes("terraform") && l.includes(" apply ")) || l.startsWith("aws"))).toBe(false);
+    expect((await messages(db)).find((m) => m.kind === "failed").text).toBe(FAILED_CARD);
+  });
+
+  test("apply fails after the push: commit stored, partial text, says git is ahead", async () => {
+    const s = setup({ cfg: { tracked: ["src/a.ts"], fail: (argv) => argv[0] === "terraform" && argv.includes("apply") ? { stderr: "denied" } : false } });
+    const db = memoryDb();
+    const req = await mkReq(db);
+    expect(await s.runner(req, ctxFor(db, s.paths))).toBe("failed");
+    const cur = await db.get("CHANGE", req.id);
+    expect(cur.commit).toBe("abcdef1234567890");
+    expect(cur.error).toContain("לא מסונכרנים");
+    expect((await messages(db)).find((m) => m.kind === "failed").text).toBe(FAILED_CARD_PARTIAL);
+    expect((await contact(db)).length).toBe(1);
+  });
+
+  test("data apply fails after a deploy: commit stored, partial text", async () => {
+    const s = setup({ cfg: { tracked: ["src/a.ts"] }, agent: ({ paths }) => {
+      // valid shape but a SPOT whose save will throw is hard to build; use a PRODUCT delete-free path: break db instead
+      wf(join(paths.run, "data-changes.json"), JSON.stringify([{ type: "CONTENT", id: "home", item: { key: "home", content: { t: "x" } } }]));
+    } });
+    const db = memoryDb();
+    const realPut = db.put.bind(db);
+    db.put = async (t, ...r) => { if (t === "CONTENT") throw new Error("db down"); return realPut(t, ...r); };
+    const req = await mkReq(db);
+    expect(await s.runner(req, ctxFor(db, s.paths))).toBe("failed");
+    expect((await db.get("CHANGE", req.id)).commit).toBe("abcdef1234567890");
+    expect((await messages(db)).find((m) => m.kind === "failed").text).toBe(FAILED_CARD_PARTIAL);
+  });
+
+  test("bun install uses copyfile, in the clone and the deploy checkout", async () => {
+    const s = setup({ cfg: { tracked: ["src/a.ts"] } });
+    const db = memoryDb();
+    await s.runner(await mkReq(db), ctxFor(db, s.paths));
+    const installs = s.calls.filter((c) => c.argv.join(" ").includes("install --frozen-lockfile"));
+    expect(installs.length).toBe(2);
+    for (const c of installs) expect(c.argv.join(" ")).toContain("--backend=copyfile");
+  });
+
+  test("hardlinked node_modules file: failed before the agent runs", async () => {
+    const s = setup();
+    s.paths; // fake fs: node_modules has a file with nlink 2
+    const runner = makeRunner({
+      exec: async () => ({ code: 0, stdout: "", stderr: "" }), paths: s.paths, watcherDir: join(s.root, "w"), relayEveryMs: 5,
+      spawnAgent: () => { throw new Error("must not run"); },
+      fsx: { lstat: (p) => (p.endsWith("node_modules") ? { isFile: () => true, isDirectory: () => false, nlink: 2 } : undefined), readdir: () => [] },
+    });
+    const db = memoryDb();
+    const req = await mkReq(db);
+    expect(await runner(req, ctxFor(db, s.paths))).toBe("failed");
+    expect((await db.get("CHANGE", req.id)).error).toContain("hardlink");
+  });
+
+  test("findHardlink walks directories", () => {
+    const tree = { "/n": ["a", "b"], "/n/a": null, "/n/b": null };
+    const fsx = {
+      lstat: (p) => (p in tree ? { isFile: () => tree[p] === null, isDirectory: () => tree[p] !== null, nlink: p === "/n/b" ? 3 : 1 } : undefined),
+      readdir: (p) => tree[p],
+    };
+    expect(findHardlink("/n", fsx)).toBe("/n/b");
+    expect(findHardlink("/missing", fsx)).toBeNull();
+  });
+
+  test("symlink in .output: failed before commit and push", async () => {
+    const s = setup({ cfg: { tracked: ["src/a.ts"] } });
+    mkdirSync(join(s.paths.deploy, ".output/public"), { recursive: true });
+    symlinkSync("/etc/passwd", join(s.paths.deploy, ".output/public/leak.txt"));
+    const db = memoryDb();
+    const req = await mkReq(db);
+    expect(await s.runner(req, ctxFor(db, s.paths))).toBe("failed");
+    await expectFailedCleanly(db, req, s, ".output");
+    expect(has(s.calls, (l) => l.includes(" commit ") || l.startsWith("git push") || l.startsWith("terraform") || l.startsWith("aws"))).toBe(false);
+  });
+
+  test("data-changes.json as a symlink or over 1 MB is refused", async () => {
+    for (const mk of [(p) => symlinkSync("/etc/passwd", p), (p) => wf(p, "[" + " ".repeat(1_100_000) + "]")]) {
+      const s = setup({ agent: ({ paths }) => { mk(join(paths.run, "data-changes.json")); } });
+      const db = memoryDb();
+      const req = await mkReq(db);
+      expect(await s.runner(req, ctxFor(db, s.paths))).toBe("failed");
+    }
+  });
+
+  test("a spool that is a symlink does not kill the agent; run ends failed afterwards", async () => {
+    const logs = [];
+    const s = setup({ agent: ({ paths }) => { symlinkSync("/etc/passwd", join(paths.run, "spool.jsonl")); } });
+    const db = memoryDb();
+    const req = await mkReq(db);
+    const ctx = { ...ctxFor(db, s.paths), log: (l) => logs.push(l) };
+    expect(await s.runner(req, ctx)).toBe("failed");
+    expect(logs.some((l) => l.includes("relay error"))).toBe(true);
   });
 
   test("symlink in the patch is refused", async () => {

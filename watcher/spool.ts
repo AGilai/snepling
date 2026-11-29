@@ -1,5 +1,5 @@
 // Spool: the agent's `chat` CLI appends JSON lines to $CHANGE_SPOOL; the runner reads and relays them to the chat.
-import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readSync } from "node:fs";
 import type { Db } from "../src/server/db.ts";
 import { postAgentMessage, updateRequest, type ChangeRequest } from "../src/server/change-chat.ts";
 
@@ -10,6 +10,8 @@ export type SpoolLine =
   | { op: "say"; text: string }
   | { op: "done"; summary: string };
 
+/** At most this many bytes are read per call. */
+export const MAX_DRAIN = 1_000_000;
 const isStr = (x: unknown): x is string => typeof x === "string" && x.length > 0;
 
 export function parseLine(raw: string): SpoolLine | null {
@@ -32,13 +34,15 @@ export function parseLine(raw: string): SpoolLine | null {
 /** Reads complete lines after byte `fromByte`; bad lines are skipped; a trailing partial line is left for next time. */
 export function readSpool(path: string, fromByte: number): { lines: SpoolLine[]; nextByte: number } {
   if (!existsSync(path)) return { lines: [], nextByte: fromByte };
-  const size = statSync(path).size;
+  const st = lstatSync(path);
+  if (!st.isFile()) throw new Error("spool is not a regular file");
+  const size = st.size;
   if (size <= fromByte) return { lines: [], nextByte: fromByte };
-  const buf = Buffer.alloc(size - fromByte);
+  const buf = Buffer.alloc(Math.min(size - fromByte, MAX_DRAIN));
   const fd = openSync(path, "r");
   try { readSync(fd, buf, 0, buf.length, fromByte); } finally { closeSync(fd); }
   const end = buf.lastIndexOf(0x0a);
-  if (end < 0) return { lines: [], nextByte: fromByte };
+  if (end < 0) return { lines: [], nextByte: buf.length === MAX_DRAIN ? fromByte + buf.length : fromByte }; // a >1 MB line is dropped
   const lines: SpoolLine[] = [];
   for (const raw of buf.subarray(0, end).toString("utf8").split("\n")) {
     const l = raw.trim() ? parseLine(raw) : null;

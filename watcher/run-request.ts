@@ -1,6 +1,6 @@
 // Runs one change request: the sandboxed agent (or, for an undo, no agent), then checks, deploy and data changes.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Db } from "../src/server/db.ts";
@@ -13,7 +13,7 @@ import { addContactMessage } from "../src/server/repos.ts";
 import { readSpool, relay } from "./spool.ts";
 import { acquireLock, writeRunPid, type Runner } from "./watch.ts";
 import {
-  CHANGELOG, ShipError, allowedPath, carryChanges, changedFiles, checkAllowed, defaultPaths, deployCommit,
+  CHANGELOG, INSTALL_ARGS, ShipError, assertNoHardlinks, allowedPath, carryChanges, changedFiles, checkAllowed, defaultPaths, deployCommit,
   planOnlyLambdaCode, prepareDeploy, resetBoth, resetCheckout, revertInDeploy, rmrf, runChecks, srtMust,
   toolEnv, type Exec, type ExecOpts, type ExecResult, type Paths, type ShipDeps,
 } from "./ship.ts";
@@ -21,6 +21,7 @@ import {
 export { allowedPath, planOnlyLambdaCode };
 
 export const FAILED_CARD = "לא הצלחתי הפעם… האתר נשאר כמו שהיה. אבא קיבל הודעה.";
+export const FAILED_CARD_PARTIAL = "לא הצלחתי לסיים. חלק מהשינוי אולי כבר באתר. אבא קיבל הודעה.";
 export const NO_CHANGE = "לא בוצע שינוי";
 export const UNDONE_TEXT = "בוטל. רענן את הדף.";
 export const DONE_FALLBACK = "הכל מוכן. רענן את הדף.";
@@ -125,8 +126,10 @@ async function withDeployLock<T>(p: Paths, fn: () => Promise<T>): Promise<T> {
 
 function readDataChanges(p: Paths): DataChange[] {
   const f = join(p.run, "data-changes.json");
-  if (!existsSync(f)) return [];
-  if (statSync(f).size > 2_000_000) throw new ShipError("data-changes.json is too big");
+  const st = lstatSync(f, { throwIfNoEntry: false });
+  if (!st) return [];
+  if (!st.isFile()) throw new ShipError("data-changes.json is not a regular file");
+  if (st.size > 1_000_000) throw new ShipError("data-changes.json is too big");
   let raw: unknown;
   try { raw = JSON.parse(readFileSync(f, "utf8")); } catch { throw new ShipError("data-changes.json is not valid JSON"); }
   const v = validateChanges(raw);
@@ -150,8 +153,10 @@ export function makeRunner(d: RunDeps): Runner {
       await resetBoth(d);
       if (req.kind === "change") dropSession(req.conversation_id, sessionsFile);
       const when = ctx.now();
-      await updateRequest(ctx.db, req.id, { status: "failed", error, finished_at: when.toISOString() });
-      await postAgentMessage(ctx.db, { conversation_id: req.conversation_id, request_id: req.id, author: "agent", kind: "failed", text: FAILED_CARD }, when);
+      const sha = e instanceof ShipError ? e.sha : undefined; // pushed commit: keeps undo possible
+      const partial = e instanceof ShipError && e.afterPush;
+      await updateRequest(ctx.db, req.id, { status: "failed", error, finished_at: when.toISOString(), ...(sha ? { commit: sha } : {}) });
+      await postAgentMessage(ctx.db, { conversation_id: req.conversation_id, request_id: req.id, author: "agent", kind: "failed", text: partial ? FAILED_CARD_PARTIAL : FAILED_CARD }, when);
       await addContactMessage(ctx.db, { name: "בוט שינויים", email: "bot@snepling.local", message: `${req.text}\n${error}` });
       return "failed";
     };
@@ -177,7 +182,8 @@ export function makeRunner(d: RunDeps): Runner {
   ): Promise<"done" | "waiting_reply" | "failed"> {
     // 1. prepare the agent clone (untrusted afterwards: only ever used inside the sandbox) and the run dir
     await resetCheckout(d, p.clone);
-    await srtMust(d, `${p.bun} install --frozen-lockfile`, p.clone, "bun install (clone)");
+    await srtMust(d, `${p.bun} ${INSTALL_ARGS.join(" ")}`, p.clone, "bun install (clone)");
+    assertNoHardlinks(d, p.clone);
     mkdirSync(p.run, { recursive: true });
     clearRun(p);
     await writeExports(ctx.db, p);
@@ -203,10 +209,9 @@ export function makeRunner(d: RunDeps): Runner {
       const exit = agent.exited.then((x) => { done = true; exitCode = x.code; });
       while (!done) {
         await Promise.race([exit, sleep(d.relayEveryMs ?? 5000)]);
-        await drain();
-        await ctx.heartbeat();
+        try { await drain(); await ctx.heartbeat(); } catch (e) { ctx.log(`relay error: ${e instanceof Error ? e.message : e}`); } // never kill the agent over this
       }
-      await drain();
+      try { await drain(); } catch (e) { ctx.log(`relay error: ${e instanceof Error ? e.message : e}`); }
     } finally {
       clearTimeout(killer);
       agent.kill(); // stragglers in the process group
@@ -244,7 +249,7 @@ export function makeRunner(d: RunDeps): Runner {
     let snapshots: ChangeRequest["snapshots"];
     if (data.length) {
       try { snapshots = await applyChanges(ctx.db, data, req.created_by); }
-      catch (e) { throw new ShipError(`${sha ? `הקוד כבר באוויר (commit ${sha.slice(0, 8)}) אבל ` : ""}שינוי התוכן נכשל: ${e instanceof Error ? e.message : e}`, !!sha); }
+      catch (e) { throw new ShipError(`${sha ? `הקוד כבר באוויר (commit ${sha.slice(0, 8)}) אבל ` : ""}שינוי התוכן נכשל: ${e instanceof Error ? e.message : e}`, !!sha, sha); }
     }
     const fresh = (await ctx.db.get("CHANGE", req.id)) as ChangeRequest;
     await finish(fresh.summary ?? DONE_FALLBACK, { ...(sha ? { commit: sha } : {}), ...(snapshots ? { snapshots } : {}) });
@@ -287,12 +292,12 @@ export const realExec: Exec = (argv, o: ExecOpts = {}) =>
   new Promise<ExecResult>((resolve) => {
     const env: Record<string, string> = {};
     for (const [k, v] of Object.entries(o.env ?? process.env)) if (v !== undefined) env[k] = v;
-    const child = spawn(argv[0]!, argv.slice(1), { cwd: o.cwd, env, stdio: [o.input !== undefined ? "pipe" : "ignore", "pipe", "pipe"] });
+    const child = spawn(argv[0]!, argv.slice(1), { cwd: o.cwd, env, stdio: [o.input !== undefined ? "pipe" : "ignore", "pipe", "pipe"], detached: true });
     let out = "", err = "", timer: ReturnType<typeof setTimeout> | undefined;
     child.stdout!.on("data", (b) => { if (out.length < CAP) out += b; });
     child.stderr!.on("data", (b) => { if (err.length < CAP) err += b; });
     if (o.input !== undefined) child.stdin!.end(o.input);
-    if (o.timeoutMs) timer = setTimeout(() => child.kill("SIGKILL"), o.timeoutMs);
+    if (o.timeoutMs) timer = setTimeout(() => { try { process.kill(-child.pid!, "SIGKILL"); } catch { child.kill("SIGKILL"); } }, o.timeoutMs);
     child.on("error", (e) => { clearTimeout(timer); resolve({ code: 127, stdout: out, stderr: err + String(e) }); });
     child.on("close", (code) => { clearTimeout(timer); resolve({ code: code ?? 1, stdout: out, stderr: err }); });
   });

@@ -1,6 +1,6 @@
 // Shipping a change: carry the agent's diff into a clean deploy checkout, re-check it in the sandbox, then push + terraform + S3.
 // Everything runs through an injectable `exec` so tests never touch git, srt, terraform or AWS.
-import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -42,7 +42,7 @@ export const BOT = { name: "Snepling change bot", email: "bot@snepling.local" };
 export const AWS_ENV = { AWS_PROFILE: "snepling", AWS_REGION: "il-central-1" };
 
 export class ShipError extends Error {
-  constructor(message: string, public afterPush = false) { super(message); }
+  constructor(message: string, public afterPush = false, public sha?: string) { super(message); }
 }
 
 // ---- rules ----
@@ -55,9 +55,12 @@ export function allowedPath(p: string): boolean {
   return seg.every((s) => s !== "" && s !== "." && s !== ".." && !s.startsWith(".git") && s !== "node_modules");
 }
 
-const LAMBDA_OK = new Set(["source_code_hash", "filename", "last_modified", "source_code_size", "version", "qualified_arn", "qualified_invoke_arn"]);
+export const LAMBDA_ADDRESS = "aws_lambda_function.web";
+const LAMBDA_OK = new Set(["source_code_hash", "code_sha256", "filename", "last_modified", "source_code_size", "version", "qualified_arn", "qualified_invoke_arn"]);
+/** True when a value (terraform's nested after_unknown placeholders) contains a `true` leaf. */
+const hasTrue = (v: unknown): boolean => v === true || (Array.isArray(v) ? v.some(hasTrue) : !!v && typeof v === "object" && Object.values(v as object).some(hasTrue));
 
-/** From `terraform show -json <plan>`: true only when nothing changes except the web Lambda's code. */
+/** From `terraform show -json <plan>`: true only when nothing changes except the code of the web Lambda (aws_lambda_function.web). */
 export function planOnlyLambdaCode(planJson: string): boolean {
   let plan: any;
   try { plan = JSON.parse(planJson); } catch { return false; }
@@ -67,22 +70,49 @@ export function planOnlyLambdaCode(planJson: string): boolean {
     const actions: unknown = rc?.change?.actions;
     if (!Array.isArray(actions)) return false;
     if (actions.every((a) => a === "no-op" || a === "read")) continue;
-    if (rc.type !== "aws_lambda_function" || actions.length !== 1 || actions[0] !== "update") return false;
+    if (rc.address !== LAMBDA_ADDRESS || rc.type !== "aws_lambda_function" || actions.length !== 1 || actions[0] !== "update") return false;
     const { before, after, after_unknown } = rc.change;
     if (!before || !after) return false;
     for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) {
       if (JSON.stringify(before[k]) !== JSON.stringify(after[k]) && !LAMBDA_OK.has(k)) return false;
     }
-    for (const [k, v] of Object.entries(after_unknown ?? {})) {
-      if (v && !(Array.isArray(v) && v.length === 0) && !(typeof v === "object" && Object.keys(v as object).length === 0) && !LAMBDA_OK.has(k)) return false;
-    }
+    for (const [k, v] of Object.entries(after_unknown ?? {})) if (hasTrue(v) && !LAMBDA_OK.has(k)) return false;
   }
   return true;
 }
 
 // ---- helpers ----
 
-export type ShipDeps = { exec: Exec; paths: Paths; now?: () => Date };
+export type Fsx = { lstat: (p: string) => { isFile(): boolean; isDirectory(): boolean; nlink: number } | undefined; readdir: (p: string) => string[] };
+const realFsx: Fsx = { lstat: (p) => lstatSync(p, { throwIfNoEntry: false }), readdir: (p) => readdirSync(p) };
+export type ShipDeps = { exec: Exec; paths: Paths; now?: () => Date; fsx?: Fsx };
+
+/** First regular file under `root` with more than one hard link (an install that shares inodes with a global cache), else null. */
+export function findHardlink(root: string, fsx: Fsx = realFsx): string | null {
+  const st = fsx.lstat(root);
+  if (!st) return null;
+  if (st.isFile()) return st.nlink > 1 ? root : null;
+  if (!st.isDirectory()) return null;
+  for (const n of fsx.readdir(root)) { const r = findHardlink(join(root, n), fsx); if (r) return r; }
+  return null;
+}
+/** First entry under `root` that is neither a regular file nor a directory (symlink, socket, ...), else null. */
+export function findNonRegular(root: string, fsx: Fsx = realFsx): string | null {
+  const st = fsx.lstat(root);
+  if (!st) return null;
+  if (st.isDirectory()) {
+    for (const n of fsx.readdir(root)) { const r = findNonRegular(join(root, n), fsx); if (r) return r; }
+    return null;
+  }
+  return st.isFile() ? null : root;
+}
+
+/** `bun install` with copied files (never hardlinks into the shared bun cache), then proves no node_modules file is shared. */
+export const INSTALL_ARGS = ["install", "--frozen-lockfile", "--backend=copyfile"];
+export function assertNoHardlinks(d: ShipDeps, dir: string): void {
+  const bad = findHardlink(join(dir, "node_modules"), d.fsx);
+  if (bad) throw new ShipError(`node_modules shares a file with another place (hardlink): ${bad}`);
+}
 
 export function toolEnv(d: ShipDeps, extra: Record<string, string> = {}): Record<string, string | undefined> {
   const home = homedir();
@@ -159,7 +189,8 @@ export async function carryChanges(d: ShipDeps, ch: Changed): Promise<void> {
 /** Fresh trusted install in the deploy checkout, then typecheck, tests, build — all inside the sandbox. */
 export async function prepareDeploy(d: ShipDeps): Promise<void> {
   await resetCheckout(d, d.paths.deploy);
-  await must(d, [d.paths.bun, "install", "--frozen-lockfile"], { cwd: d.paths.deploy, timeoutMs: 10 * 60_000 }, "bun install");
+  await must(d, [d.paths.bun, ...INSTALL_ARGS], { cwd: d.paths.deploy, timeoutMs: 10 * 60_000 }, "bun install");
+  assertNoHardlinks(d, d.paths.deploy);
 }
 
 export async function runChecks(d: ShipDeps, onStep?: (s: "test") => Promise<void>): Promise<void> {
@@ -203,7 +234,20 @@ export async function deployCommit(
   checkAllowed(files);
   if (!files.length) throw new ShipError("אין שינוי בקוד לפרוס");
 
+  // Nothing the sandboxed build left behind may reach S3 as a link to a host file.
+  const odd = findNonRegular(join(dir, ".output"), d.fsx);
+  if (odd) throw new ShipError(`.output contains a non-regular file: ${odd}`);
+
   await o.onStep?.("deploy");
+  // Plan first: only after it is known to be Lambda-code-only do we commit and push.
+  const env = toolEnv(d, AWS_ENV);
+  const tf = (args: string[], timeoutMs = 15 * 60_000) => must(d, ["terraform", "-chdir=infra", ...args], { cwd: dir, env, timeoutMs }, `terraform ${args[0]}`);
+  await tf(["init", "-input=false"]);
+  const planFile = join(dir, "infra", "change.tfplan");
+  await tf(["plan", "-input=false", `-out=${planFile}`]);
+  const shown = await tf(["show", "-json", planFile]);
+  if (!planOnlyLambdaCode(shown.stdout)) throw new ShipError("terraform plan changes more than the Lambda code");
+
   const day = israelDate((d.now ?? (() => new Date()))());
   const logPath = join(dir, CHANGELOG);
   mkdirSync(dirname(logPath), { recursive: true });
@@ -218,19 +262,12 @@ export async function deployCommit(
   if (push.code !== 0) throw new ShipError(`הדחיפה ל-git נדחתה, נסה שוב (push rejected, try again): ${(push.stderr || push.stdout).trim().slice(-300)}`);
 
   try {
-    const env = toolEnv(d, AWS_ENV);
-    const tf = (args: string[], timeoutMs = 15 * 60_000) => must(d, ["terraform", "-chdir=infra", ...args], { cwd: dir, env, timeoutMs }, `terraform ${args[0]}`);
-    await tf(["init", "-input=false"]);
-    const planFile = join(dir, "infra", "change.tfplan");
-    await tf(["plan", "-input=false", `-out=${planFile}`]);
-    const shown = await tf(["show", "-json", planFile]);
-    if (!planOnlyLambdaCode(shown.stdout)) throw new ShipError("terraform plan changes more than the Lambda code");
     await tf(["apply", "-input=false", planFile]);
     const bucket = (await tf(["output", "-raw", "web_bucket"])).stdout.trim();
-    await must(d, ["aws", "s3", "sync", ".output/public", `s3://${bucket}`, "--cache-control", "public,max-age=31536000,immutable", "--only-show-errors"], { cwd: dir, env, timeoutMs: 15 * 60_000 }, "s3 sync");
+    await must(d, ["aws", "s3", "sync", ".output/public", `s3://${bucket}`, "--no-follow-symlinks", "--cache-control", "public,max-age=31536000,immutable", "--only-show-errors"], { cwd: dir, env, timeoutMs: 15 * 60_000 }, "s3 sync");
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    throw new ShipError(`הקוד כבר נדחף ל-git (commit ${sha.slice(0, 8)}) אבל הפריסה נכשלה: ${msg}. האתר וה-git לא מסונכרנים.`, true);
+    throw new ShipError(`הקוד כבר נדחף ל-git (commit ${sha.slice(0, 8)}) אבל הפריסה נכשלה: ${msg}. האתר וה-git לא מסונכרנים.`, true, sha);
   }
   return { sha };
 }
