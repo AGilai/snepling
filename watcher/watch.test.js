@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { memoryDb } from "../src/server/db.ts";
 import { postUserMessage, getChat } from "../src/server/change-chat.ts";
 import { DEFAULT_LIMITS } from "./budget.ts";
-import { tick, acquireLock, bootId, budgetText, FAILED_TEXT } from "./watch.ts";
+import { PROBE_SKIPPED, tick, acquireLock, bootId, budgetText, FAILED_TEXT } from "./watch.ts";
 import { readSpool, relay } from "./spool.ts";
 
 const now = new Date("2026-12-07T12:00:00+02:00");
@@ -200,6 +200,38 @@ describe("fix round 2", () => {
     await tick(db, mk({ usage }).deps);
     expect(calls[0].minIntervalMs).toBeUndefined();
     expect(calls[1].minIntervalMs).toBe(30 * 60_000);
+  });
+});
+
+describe("fix round 3", () => {
+  test("session block with stale cache: one probe attempt per 30 min across 5-min ticks", async () => {
+    const db = memoryDb();
+    await postUserMessage(db, { text: "שנה", userId: "u", now });
+    let t = now, lastAttempt = -Infinity, attempts = 0;
+    // Fake usage mimicking main(): honours minIntervalMs (default 5 min); a probe always leaves a stale/blocked cache.
+    const usage = ({ refresh, minIntervalMs }) => {
+      if (!refresh) return null;
+      if (t.getTime() - lastAttempt < (minIntervalMs ?? 5 * 60_000)) return minIntervalMs ? PROBE_SKIPPED : null;
+      lastAttempt = t.getTime(); attempts++;
+      return attempts === 1 ? { ...okUsage(), sessionPct: 99, probedAt: t } : { ...okUsage(), sessionPct: 99, probedAt: new Date(t.getTime() - 11 * 60_000) }; // stale -> "probe"
+    };
+    const deps = () => mk({ usage, now: () => t }).deps;
+    await tick(db, deps()); // minute 0: first probe, session block
+    expect(attempts).toBe(1);
+    for (const min of [5, 10, 15, 20, 25]) { t = new Date(now.getTime() + min * 60_000); await tick(db, deps()); }
+    expect(attempts).toBe(1);
+    t = new Date(now.getTime() + 31 * 60_000);
+    await tick(db, deps());
+    expect(attempts).toBe(2);
+    expect((await db.get("AGENT", "heartbeat")).budget.ok).toBe(false);
+    expect((await msgs(db)).filter((m) => m.kind === "budget").length).toBe(1);
+  });
+  test("skipped probe keeps the previous blocked reason", async () => {
+    const db = memoryDb();
+    await postUserMessage(db, { text: "שנה", userId: "u", now });
+    await tick(db, mk({ usage: blockedUsage }).deps);
+    await tick(db, mk({ usage: () => PROBE_SKIPPED }).deps);
+    expect((await db.get("AGENT", "heartbeat")).budget).toMatchObject({ ok: false, reason: "session" });
   });
 });
 

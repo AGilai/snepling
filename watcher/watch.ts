@@ -22,7 +22,7 @@ export type TickDeps = {
   now: () => Date;
   runner: Runner;
   /** `refresh: true` only when a request is about to start; otherwise return the cached usage (or null) without probing. */
-  usage: (opts: { refresh: boolean; minIntervalMs?: number }) => Usage | null | Promise<Usage | null>;
+  usage: (opts: { refresh: boolean; minIntervalMs?: number }) => Usage | null | typeof PROBE_SKIPPED | Promise<Usage | null | typeof PROBE_SKIPPED>;
   limits: Limits;
   /** True when a run is genuinely in progress (run.pid is alive). */
   runAlive: () => boolean;
@@ -34,6 +34,8 @@ export type TickDeps = {
 
 export const STUCK_TWICE = "נתקעתי פעמיים, נסה שוב או נסח אחרת";
 export const FAILED_TEXT = "לא הצלחתי הפעם. האתר נשאר כמו שהיה.";
+/** Returned by `usage` when it declined to probe because of minIntervalMs: tick keeps the previous blocked budget. */
+export const PROBE_SKIPPED = Symbol("probe-skipped");
 export const SESSION_PROBE_EVERY_MS = 30 * 60_000;
 export const QUESTION_ACTIVE_MS = 10 * 60_000;
 
@@ -82,12 +84,15 @@ export async function tick(db: Db, deps: TickDeps): Promise<"idle" | "active"> {
   // Probe only when a new request is waiting; otherwise use the cache, and unknown means "not blocked".
   // A request blocked until a known future time is not probed for before then (probes keep the machine awake).
   const waitUntil = prev && !prev.budget.ok && prev.budget.next_open_at ? new Date(prev.budget.next_open_at) : null;
-  const sessionBlocked = !!prev && !prev.budget.ok && prev.budget.reason === "session" && !prev.budget.next_open_at;
+  const sessionBlocked = !!prev && !prev.budget.ok && !prev.budget.next_open_at; // "session" or "probe": no known reopening time
   let budget: ReturnType<typeof budgetCheck>;
   if (checking && waitUntil && waitUntil > now) {
     budget = { ok: false, reason: (prev!.budget.reason as "session" | "weekly" | "probe") ?? "weekly", nextOpenAt: waitUntil };
   } else {
-    budget = budgetCheck(await deps.usage({ refresh: checking, ...(checking && sessionBlocked ? { minIntervalMs: SESSION_PROBE_EVERY_MS } : {}) }), now, deps.limits);
+    const u = await deps.usage({ refresh: checking, ...(checking && sessionBlocked ? { minIntervalMs: SESSION_PROBE_EVERY_MS } : {}) });
+    budget = u === PROBE_SKIPPED
+      ? { ok: false, reason: (prev!.budget.reason as "session" | "weekly" | "probe") ?? "session", nextOpenAt: null } // keep the previous block, don't recompute from a stale cache
+      : budgetCheck(u, now, deps.limits);
   }
   if (!checking && !budget.ok && budget.reason === "probe") budget = { ok: true };
   lastBudget = budget.ok ? { ok: true } : { ok: false, reason: budget.reason, next_open_at: budget.nextOpenAt ? budget.nextOpenAt.toISOString() : null };
@@ -217,17 +222,18 @@ function cachedUsage(): Usage | null {
   try { return parseProbe(readFileSync(PROBE, "utf8"), statSync(PROBE).mtime); } catch { return null; }
 }
 
-async function refreshProbe(log: (l: string) => void, minIntervalMs = PROBE_BACKOFF_MS) {
+/** Returns "skipped" when the probe was declined because of the attempt interval. */
+async function refreshProbe(log: (l: string) => void, minIntervalMs = PROBE_BACKOFF_MS): Promise<"skipped" | "done"> {
   const attemptFile = join(STATE, "probe-attempt");
   const cacheAge = existsSync(PROBE) ? Date.now() - statSync(PROBE).mtimeMs : Infinity;
-  if (cacheAge < PROBE_BACKOFF_MS) return;
+  if (cacheAge < PROBE_BACKOFF_MS) return "done";
   const lastAttempt = existsSync(attemptFile) ? statSync(attemptFile).mtimeMs : 0;
-  if (Date.now() - lastAttempt < minIntervalMs) return;
+  if (Date.now() - lastAttempt < minIntervalMs) return "skipped";
   mkdirSync("/tmp/claude", { recursive: true });
   try {
     if (existsSync(PROBE_LOCK) && Date.now() - statSync(PROBE_LOCK).mtimeMs > 90_000) rmdirSync(PROBE_LOCK);
     mkdirSync(PROBE_LOCK);
-  } catch { log("usage probe lock held, skipping"); return; }
+  } catch { log("usage probe lock held, skipping"); return "done"; }
   writeFileSync(attemptFile, String(Date.now()));
   const tmp = `${PROBE}.${process.pid}.tmp`;
   try {
@@ -242,10 +248,11 @@ async function refreshProbe(log: (l: string) => void, minIntervalMs = PROBE_BACK
     try { unlinkSync(tmp); } catch {}
     try { rmdirSync(PROBE_LOCK); } catch {}
   }
+  return "done";
 }
 
-async function readUsage(refresh: boolean, log: (l: string) => void, minIntervalMs?: number): Promise<Usage | null> {
-  if (refresh) { try { await refreshProbe(log, minIntervalMs); } catch (e) { log(`usage refresh error: ${e}`); } }
+async function readUsage(refresh: boolean, log: (l: string) => void, minIntervalMs?: number): Promise<Usage | null | typeof PROBE_SKIPPED> {
+  if (refresh) { try { if ((await refreshProbe(log, minIntervalMs)) === "skipped" && minIntervalMs) return PROBE_SKIPPED; } catch (e) { log(`usage refresh error: ${e}`); } }
   return cachedUsage();
 }
 
