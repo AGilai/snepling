@@ -6,6 +6,7 @@ import type { Db, Item } from "./db";
 import { contentSchema, courseSchema, productSchema, spotSchema } from "@/lib/content-schemas";
 import { saveContentRow, saveCourseRow, saveProductRow, saveSpotRow } from "./repos";
 import type { Spot } from "@/data/spots";
+import { reconcileSpotImageReferences } from "@/lib/image-references";
 
 export const CONTENT_TYPES = ["CONTENT", "SPOT", "PRODUCT", "COURSE"] as const;
 export type ContentType = (typeof CONTENT_TYPES)[number];
@@ -13,6 +14,7 @@ export type DataChange = { type: ContentType; id: string; item?: unknown; delete
 export type Snapshot = { type: string; id: string; before: Record<string, unknown> | null };
 
 const MAX_CHANGES = 50;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const nowIso = () => new Date().toISOString();
 
 function describeIssue(e: { issues: Array<{ path: PropertyKey[]; message: string }> }): string {
@@ -29,6 +31,8 @@ function validateOne(raw: unknown, n: number): { change: DataChange } | { error:
     return fail(`type "${String(type)}" is not allowed`);
   if (typeof id !== "string" || !id.trim() || id.length > 200) return fail("missing id");
   const t = type as ContentType;
+  if ((t === "PRODUCT" || t === "COURSE") && !UUID.test(id))
+    return fail(`${t} id "${id}" must be a UUID`);
   if (del === true) return { change: { type: t, id, delete: true } };
   if (item === undefined || item === null || typeof item !== "object") return fail("missing item");
   const schema = {
@@ -48,10 +52,18 @@ function validateOne(raw: unknown, n: number): { change: DataChange } | { error:
       );
   } else if (own !== undefined && own !== id)
     return fail(`${t} item id "${String(own)}" must equal the change id "${id}"`);
-  if (t === "PRODUCT" || t === "COURSE") {
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
-      return fail(`${t} id "${id}" must be a UUID`);
-    data["id"] = id;
+  if (t === "PRODUCT" || t === "COURSE") data["id"] = id;
+  if (t === "SPOT") {
+    const pub = (item as Record<string, unknown>)["published"];
+    if (pub !== undefined && typeof pub !== "boolean")
+      return fail(`SPOT ${id} invalid, published: must be a boolean`);
+    const spot = reconcileSpotImageReferences(
+      item as Spot,
+      data as { imageReferences?: Record<string, never[]> },
+    ) as Record<string, unknown>;
+    return {
+      change: { type: t, id, item: pub === undefined ? spot : { ...spot, published: pub } },
+    };
   }
   return { change: { type: t, id, item: data } };
 }
@@ -84,13 +96,18 @@ async function writeOne(db: Db, c: DataChange, before: Item | null, userId: stri
   switch (c.type) {
     case "CONTENT":
       return saveContentRow(db, c.id, item["content"] as Record<string, string>, userId);
-    case "SPOT":
+    case "SPOT": {
+      const { published, ...spot } = item;
+      // A stored draft stays a draft unless the change says otherwise; a new spot is published.
+      const keep = (before as { published?: unknown } | null)?.published;
       return saveSpotRow(db, {
-        spot: item as unknown as Spot,
-        published: true,
+        spot: spot as unknown as Spot,
+        published:
+          typeof published === "boolean" ? published : typeof keep === "boolean" ? keep : true,
         userId,
         createNew: !before,
       });
+    }
     case "PRODUCT":
       // saveProductRow can only update an existing id, so a new product is written directly (same fields it sets).
       if (before) return saveProductRow(db, item as never);
@@ -131,13 +148,28 @@ export async function applyChanges(
   try {
     for (let i = 0; i < changes.length; i++) await writeOne(db, changes[i]!, befores[i]!, userId);
   } catch (e) {
-    await restoreSnapshots(db, snaps);
+    const failures: unknown[] = [];
+    for (const snap of snaps) {
+      try {
+        await restoreSnapshots(db, [snap]);
+      } catch (re) {
+        failures.push(re);
+      }
+    }
+    if (failures.length && e && typeof e === "object")
+      (e as { restoreFailures?: unknown[] }).restoreFailures = failures;
     throw e;
   }
   return snaps;
 }
 
-/** Raw stored items of the four content types (demo spots from src/data/spots.ts are code defaults and not included). */
+/**
+ * Raw stored items of the four content types (demo spots from src/data/spots.ts are code defaults and not included).
+ * Shapes differ from a change's `item`: a stored SPOT row is `{ data: Spot, published, created_by, created_at, updated_at }`,
+ * while a SPOT change's `item` is the flat Spot (plus optional `published`; absent keeps the stored value, true for a new spot).
+ * A stored CONTENT row is `{ key, content, updated_by, updated_at }` and its change `item` is `{ key, content }`.
+ * PRODUCT and COURSE rows carry created_at/updated_at (set by the apply step); the change `item` omits them.
+ */
 export async function exportContent(db: Db): Promise<Record<ContentType, Item[]>> {
   const [CONTENT, SPOT, PRODUCT, COURSE] = await Promise.all(CONTENT_TYPES.map((t) => db.list(t)));
   return { CONTENT: CONTENT!, SPOT: SPOT!, PRODUCT: PRODUCT!, COURSE: COURSE! };

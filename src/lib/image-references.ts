@@ -65,3 +65,11 @@ export function normalizeGearReferences(text: string, refs: readonly ImageRefere
   }
   return result;
 }
+/** Reconciles a spot's imageReferences against the schema-trimmed text. `raw` is the input before parsing, `parsed` the schema output. */
+export function reconcileSpotImageReferences<T extends { imageReferences?: Record<string, ImageReference[]> | undefined }>(raw: Spot, parsed: T): T {
+  if (!parsed.imageReferences) return parsed;
+  const before = spotTextFields(raw);
+  const after = spotTextFields(parsed as unknown as Spot);
+  const imageReferences = Object.fromEntries(Object.entries(parsed.imageReferences).filter(([key]) => key in after).map(([key, refs]) => [key, reconcileImageReferences(before[key] ?? "", after[key] ?? "", refs)]));
+  return { ...parsed, imageReferences };
+}

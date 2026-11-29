@@ -132,3 +132,83 @@ describe("exportContent", () => {
     expect(Object.keys(out).sort()).toEqual(["CONTENT", "COURSE", "PRODUCT", "SPOT"]);
   });
 });
+
+describe("review fixes", () => {
+  const ok = (r) => {
+    if (!r.ok) throw new Error(r.error);
+    return r.changes;
+  };
+  it("editing a stored draft keeps it a draft; explicit published wins", async () => {
+    const db = memoryDb();
+    await db.put("SPOT", "new-spot", {
+      data: spot,
+      published: false,
+      created_by: "u0",
+      created_at: "t0",
+      updated_at: "t0",
+    });
+    await applyChanges(
+      db,
+      ok(validateChanges([{ type: "SPOT", id: "new-spot", item: { ...spot, name: "חדש" } }])),
+      "u1",
+    );
+    const row = await db.get("SPOT", "new-spot");
+    expect(row.published).toBe(false);
+    expect(row.data.name).toBe("חדש");
+    expect(row.data.published).toBeUndefined();
+    await applyChanges(
+      db,
+      ok(validateChanges([{ type: "SPOT", id: "new-spot", item: { ...spot, published: true } }])),
+      "u1",
+    );
+    expect((await db.get("SPOT", "new-spot")).published).toBe(true);
+  });
+  it("spot image references are reconciled against trimmed text", () => {
+    const refs = { description: [] };
+    const c = ok(
+      validateChanges([
+        {
+          type: "SPOT",
+          id: "new-spot",
+          item: { ...spot, name: "  נחל  ", imageReferences: { description: [], bogus: [] } },
+        },
+      ]),
+    );
+    expect(c[0].item.name).toBe("נחל");
+    expect(Object.keys(c[0].item.imageReferences)).toEqual(["description"]);
+    expect(refs).toBeTruthy();
+  });
+  it("deletes apply the UUID rule to PRODUCT and COURSE", () => {
+    expect(validateChanges([{ type: "PRODUCT", id: "nope", delete: true }]).ok).toBe(false);
+    expect(validateChanges([{ type: "COURSE", id: "nope", delete: true }]).ok).toBe(false);
+    expect(validateChanges([{ type: "PRODUCT", id: PID, delete: true }]).ok).toBe(true);
+  });
+  it("rethrows the original error and attaches restore failures", async () => {
+    const mem = memoryDb();
+    await mem.put("CONTENT", "a", { key: "a", content: { x: "old" } });
+    let puts = 0;
+    const db = {
+      ...mem,
+      put: async (t, i, d, o) => {
+        puts++;
+        if (puts === 2 || puts === 3) throw new Error(puts === 2 ? "boom" : "restore-fail");
+        return mem.put(t, i, d, o);
+      },
+    };
+    const changes = ok(
+      validateChanges([
+        { type: "CONTENT", id: "a", item: { key: "a", content: { x: "1" } } },
+        { type: "CONTENT", id: "b", item: { key: "b", content: { x: "2" } } },
+      ]),
+    );
+    let err;
+    try {
+      await applyChanges(db, changes, "u1");
+    } catch (e) {
+      err = e;
+    }
+    expect(err.message).toBe("boom");
+    expect(err.restoreFailures.length).toBe(1);
+    expect(await mem.get("CONTENT", "b")).toBeNull();
+  });
+});

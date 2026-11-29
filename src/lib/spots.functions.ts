@@ -7,7 +7,7 @@ import * as repo from "@/server/repos";
 import { SPOTS, type Spot } from "@/data/spots";
 import { spotSchema } from "@/lib/content-schemas";
 import { assertNewSpotId } from "@/lib/spot-save";
-import { reconcileImageReferences, spotTextFields } from "@/lib/image-references";
+import { reconcileSpotImageReferences } from "@/lib/image-references";
 
 const txt = (max: number) => z.string().trim().max(max);
 export type { SpotWithStatus } from "@/server/repos";
@@ -39,12 +39,7 @@ export const getSpotEditAccess = createServerFn({ method: "GET" }).middleware([r
 
 export const saveSpot = createServerFn({ method: "POST" }).middleware([requireAuth]).inputValidator((d) => {
   const parsed = spotSchema.extend({ createNew: z.boolean().default(false), published: z.boolean().default(true) }).parse(d);
-  if (parsed.imageReferences) {
-    const before = spotTextFields(d as Spot);
-    const after = spotTextFields(parsed as Spot);
-    parsed.imageReferences = Object.fromEntries(Object.entries(parsed.imageReferences).filter(([key]) => key in after).map(([key, refs]) => [key, reconcileImageReferences(before[key] ?? "", after[key] ?? "", refs)]));
-  }
-  return parsed;
+  return reconcileSpotImageReferences(d as Spot, parsed);
 }).handler(async ({ data, context }) => {
   requireSpotEditor(context);
   const { createNew, published, ...spot } = data;
