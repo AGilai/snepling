@@ -40,6 +40,11 @@ describe("budgetCheck", () => {
     const old = new Date(now.getTime() - 11 * 60000);
     expect(budgetCheck(usage(0, 0, old), now, L)).toMatchObject({ ok: false, reason: "probe" });
   });
+  test("probe time in the future blocks", () => {
+    const now = il("07", 12);
+    expect(budgetCheck(usage(0, 0, new Date(now.getTime() + 61000)), now, L)).toMatchObject({ ok: false, reason: "probe" });
+    expect(budgetCheck(usage(0, 0, new Date(now.getTime() + 30000)), now, L)).toEqual({ ok: true });
+  });
   test("reset in the past counts weekly as 0", () => {
     const now = il("06", 12);
     const u = { sessionPct: 0, weeklyPct: 90, weeklyResetAt: il("05", 4), probedAt: now };
@@ -75,6 +80,20 @@ describe("parseProbe", () => {
     expect(parseProbe(j("Dec 5, 11:30am (Asia/Jerusalem)"), il("01")).weeklyResetAt.toISOString()).toBe("2026-12-05T09:30:00.000Z");
     const jan = parseProbe(j("Jan 2, 4am (Asia/Jerusalem)"), new Date("2026-12-28T10:00:00Z"));
     expect(jan.weeklyResetAt.toISOString()).toBe("2027-01-02T02:00:00.000Z");
+  });
+  test("'at' forms and squashed spaces", () => {
+    const j = (s) => JSON.stringify({ session_pct: 1, weekly_pct: 2, weekly_resets: s });
+    for (const s of ["Mar 20 at 11am", "Dec 5 at 4am (Asia/Jerusalem)", "Dec5at4am"]) {
+      expect(parseProbe(j(s), il("01"))).not.toBeNull();
+    }
+    expect(parseProbe(j("Dec5at4am"), il("01")).weeklyResetAt.toISOString()).toBe("2026-12-05T02:00:00.000Z");
+    expect(parseProbe(j("Dec 5 at 4 am"), il("01")).weeklyResetAt.toISOString()).toBe("2026-12-05T02:00:00.000Z");
+  });
+  test("out-of-range values", () => {
+    const j = (s) => JSON.stringify({ session_pct: 1, weekly_pct: 2, weekly_resets: s });
+    for (const s of ["Dec 0, 4am", "Dec 32, 4am", "Dec 5, 0am", "Dec 5, 13am", "Dec 5, 4:60am"]) {
+      expect(parseProbe(j(s), il("01"))).toBeNull();
+    }
   });
   test("garbage", () => {
     expect(parseProbe("nope", new Date())).toBeNull();

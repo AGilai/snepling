@@ -80,7 +80,11 @@ export function weeklyLine(now: Date, weeklyResetAt: Date, l: Limits): number {
 }
 
 export function budgetCheck(u: Usage | null, now: Date, l: Limits): BudgetResult {
-  if (!u || now.getTime() - u.probedAt.getTime() > MAX_PROBE_AGE_MS) {
+  if (
+    !u ||
+    now.getTime() - u.probedAt.getTime() > MAX_PROBE_AGE_MS ||
+    u.probedAt.getTime() - now.getTime() > 60_000
+  ) {
     return { ok: false, reason: "probe", nextOpenAt: null };
   }
   if (u.sessionPct >= l.sessionMax) return { ok: false, reason: "session", nextOpenAt: null };
@@ -103,17 +107,22 @@ export function budgetCheck(u: Usage | null, now: Date, l: Limits): BudgetResult
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
-/** Parses the usage probe JSON; `now` is used as probe time and to pick the reset's year. */
-export function parseProbe(json: string, now: Date): Usage | null {
+/**
+ * Parses the usage probe JSON. `probedAt` is the probe time: pass the probe file's mtime.
+ * It becomes `Usage.probedAt` (staleness check) and is also used to pick the reset's year.
+ */
+export function parseProbe(json: string, probedAt: Date): Usage | null {
+  const now = probedAt;
   let o: any;
   try { o = JSON.parse(json); } catch { return null; }
   if (!o || typeof o.session_pct !== "number" || typeof o.weekly_pct !== "number") return null;
   if (typeof o.weekly_resets !== "string") return null;
-  const m = /([A-Za-z]{3})[A-Za-z]*\.?\s*(\d{1,2})\s*,?\s*(\d{1,2})(?::(\d{2}))?\s*([ap])m/i.exec(o.weekly_resets);
+  const m = /([A-Za-z]{3})[A-Za-z]*\.?\s*(\d{1,2})\s*(?:,|at)?\s*(\d{1,2})(?::(\d{2}))?\s*([ap])m/i.exec(o.weekly_resets);
   if (!m) return null;
   const month = MONTHS.indexOf(m[1].toLowerCase()) + 1;
   if (!month) return null;
   const day = +m[2];
+  if (day < 1 || day > 31 || +m[3] < 1 || +m[3] > 12 || (m[4] && +m[4] > 59)) return null;
   let hour = +m[3] % 12;
   if (m[5].toLowerCase() === "p") hour += 12;
   const min = m[4] ? +m[4] : 0;
