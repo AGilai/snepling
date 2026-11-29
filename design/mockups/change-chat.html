@@ -1,0 +1,235 @@
+<title>Snepling Change Chat</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;700&family=Secular+One&display=swap">
+<style>
+/* Layout: a board of phone frames (390 wide) that wrap; each frame has its design note under it. Frames use the live site's palette. */
+:root{
+  /* board (themed) */
+  --board:#ECE6DA; --board-ink:#2E2217; --board-ink2:#6B5C4B; --board-line:#D9CDB8;
+  /* site palette, copied from src/styles.css (light theme, which is what the site shows) */
+  --s-bg:#FAF6EF; --s-fg:#2E2217; --s-card:#FFFFFF; --s-green:#2C4535; --s-on-green:#FAF6EF;
+  --s-orange:#B35A2A; --s-on-orange:#FFFBF5; --s-accent:#F2E2C4; --s-border:#E8DAC2; --s-muted:#F3ECE0;
+  --s-muted-fg:#77695A; --s-ok:#2F7A4F; --s-ok-bg:#E1F0E5; --s-warn:#9A6408; --s-warn-bg:#FBEFD3;
+  --s-bad:#B3261E; --s-bad-bg:#FBE3E0;
+  --f-ui:"Heebo",system-ui,"Segoe UI",Arial,sans-serif;
+  --f-display:"Secular One","Heebo",system-ui,sans-serif;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --board:#16130F; --board-ink:#EFE7DA; --board-ink2:#B3A592; --board-line:#3A3229; color-scheme:dark}}
+:root[data-theme="dark"]{--board:#16130F; --board-ink:#EFE7DA; --board-ink2:#B3A592; --board-line:#3A3229; color-scheme:dark}
+
+body{background:var(--board);color:var(--board-ink);font-family:var(--f-ui);font-size:15px;line-height:1.5}
+.wrap{direction:rtl;max-width:1320px;margin:0 auto;padding-block:28px 60px;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1{font-family:var(--f-display);font-weight:400;font-size:clamp(26px,4vw,36px);margin:0 0 6px;text-wrap:balance}
+.lede{color:var(--board-ink2);max-width:68ch;margin:0 0 28px}
+.board{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:36px 28px}
+figure{margin:0;display:flex;flex-direction:column;gap:12px;min-width:0}
+figcaption{font-size:14px;color:var(--board-ink2);max-width:46ch}
+figcaption b{color:var(--board-ink);display:block;font-size:15px;margin-bottom:2px}
+
+/* phone */
+.phone{direction:rtl;width:100%;max-width:360px;height:700px;border-radius:30px;border:8px solid #1E1A15;background:var(--s-bg);
+  color:var(--s-fg);overflow:hidden;display:flex;flex-direction:column;position:relative;box-shadow:0 10px 30px rgba(40,25,10,.18)}
+.hdr{background:var(--s-green);color:var(--s-on-green);display:flex;align-items:center;justify-content:space-between;padding:12px 14px;gap:8px;flex:none}
+.hdr .brand{font-family:var(--f-display);font-size:19px;display:flex;align-items:center;gap:6px}
+.hdr .tools{display:flex;gap:12px;align-items:center;font-size:13px;opacity:.95}
+.ico{width:20px;height:20px;display:inline-block;flex:none}
+.content{flex:1;overflow:hidden;padding:14px;display:flex;flex-direction:column;gap:12px}
+
+/* site page under the bot button */
+.ttl{font-family:var(--f-display);font-size:23px;line-height:1.25;margin:0}
+.sub{color:var(--s-muted-fg);font-size:13px;margin:0}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tile{background:var(--s-card);border:1px solid var(--s-border);border-radius:14px;height:74px;padding:10px;font-weight:700;font-size:13px;display:flex;align-items:flex-end}
+.map{flex:1;border-radius:14px;border:1px solid var(--s-border);background:
+  radial-gradient(circle at 70% 30%,#cfe0c4 0 18%,transparent 19%),
+  linear-gradient(105deg,#a9cfe6 0 34%,#efe4c8 34% 100%);position:relative}
+.pin{position:absolute;width:20px;height:20px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);border:2px solid #fff}
+.fab{position:absolute;left:14px;bottom:16px;background:var(--s-orange);color:var(--s-on-orange);border-radius:999px;
+  padding:11px 16px 11px 14px;display:flex;gap:8px;align-items:center;font-weight:700;font-size:14px;box-shadow:0 6px 16px rgba(120,50,10,.35)}
+.fab .dot{width:9px;height:9px;border-radius:50%;background:#7CE0A0;box-shadow:0 0 0 2px var(--s-orange)}
+
+/* chat */
+.chathdr{background:var(--s-green);color:var(--s-on-green);padding:10px 14px;display:flex;align-items:center;gap:10px;flex:none}
+.chathdr .back{font-size:20px;line-height:1}
+.chathdr .who{flex:1;min-width:0}
+.chathdr .who b{display:block;font-size:15px}
+.chathdr .who span{font-size:12px;opacity:.85;display:flex;align-items:center;gap:5px}
+.live{width:8px;height:8px;border-radius:50%;background:#7CE0A0;display:inline-block}
+.off{background:#E0B25A}
+.newbtn{border:1px solid rgba(250,246,239,.45);border-radius:999px;padding:4px 10px;font-size:12px;white-space:nowrap}
+.thread{flex:1;overflow:hidden;padding:12px;display:flex;flex-direction:column;gap:9px;justify-content:flex-end}
+.day{align-self:center;font-size:11.5px;color:var(--s-muted-fg);background:var(--s-muted);border-radius:999px;padding:2px 10px}
+.msg{max-width:84%;padding:9px 12px;border-radius:16px;font-size:14px;line-height:1.45}
+.me{align-self:flex-start;background:var(--s-orange);color:var(--s-on-orange);border-end-start-radius:16px;border-start-start-radius:5px}
+.bot{align-self:flex-end;background:var(--s-card);border:1px solid var(--s-border);border-start-end-radius:5px}
+.meta{font-size:11px;opacity:.7;margin-top:3px;display:block}
+.sys{align-self:center;font-size:12px;color:var(--s-muted-fg);text-align:center;max-width:90%}
+.chips{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+.chip{border:1px solid var(--s-orange);color:var(--s-orange);background:var(--s-card);border-radius:999px;padding:5px 11px;font-size:13px}
+.status{align-self:stretch;background:var(--s-card);border:1px solid var(--s-border);border-radius:14px;padding:10px 12px;font-size:13px}
+.status .row{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.status .row b{font-size:13.5px}
+.status .eta{font-variant-numeric:tabular-nums;color:var(--s-muted-fg)}
+.steps{display:flex;gap:4px}
+.steps i{flex:1;height:6px;border-radius:3px;background:var(--s-muted)}
+.steps i.done{background:var(--s-ok)}
+.steps i.now{background:linear-gradient(90deg,var(--s-muted) 0 45%,var(--s-orange) 45% 100%)}
+.steplbl{display:flex;justify-content:space-between;font-size:11px;color:var(--s-muted-fg);margin-top:5px}
+.done-card{align-self:stretch;background:var(--s-ok-bg);border:1px solid #BCDDC6;border-radius:14px;padding:11px 12px;font-size:14px;display:flex;flex-direction:column;gap:9px}
+.done-card b{color:var(--s-ok)}
+.btnrow{display:flex;gap:8px;flex-wrap:wrap}
+.btn{border-radius:10px;padding:8px 14px;font-weight:700;font-size:13.5px;border:1px solid transparent}
+.btn.pri{background:var(--s-green);color:var(--s-on-green)}
+.btn.ghost{background:transparent;border-color:var(--s-border);color:var(--s-fg)}
+.btn.bad{background:var(--s-bad);color:#fff}
+.warn-card{align-self:stretch;background:var(--s-warn-bg);border:1px solid #EBD39C;border-radius:14px;padding:10px 12px;font-size:13.5px}
+.bad-card{align-self:stretch;background:var(--s-bad-bg);border:1px solid #F0BDB7;border-radius:14px;padding:10px 12px;font-size:13.5px}
+.composer{flex:none;border-top:1px solid var(--s-border);background:var(--s-card);padding:10px 10px 14px;display:flex;gap:8px;align-items:flex-end}
+.field{flex:1;min-width:0;border:1px solid var(--s-border);border-radius:20px;padding:9px 14px;font-size:14px;color:var(--s-muted-fg);background:var(--s-bg)}
+.field.typed{color:var(--s-fg)}
+.send{width:40px;height:40px;border-radius:50%;background:var(--s-orange);color:var(--s-on-orange);display:grid;place-items:center;flex:none}
+.send.dim{background:var(--s-muted);color:var(--s-muted-fg)}
+.scrim{position:absolute;inset:0;background:rgba(30,20,10,.45);display:grid;place-items:center;padding:20px}
+.dialog{background:var(--s-card);border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:10px;font-size:14px}
+.dialog h3{margin:0;font-size:16px}
+.notes{margin-top:44px;border-top:1px solid var(--board-line);padding-top:20px;max-width:80ch}
+.notes h2{font-family:var(--f-display);font-weight:400;font-size:22px;margin:0 0 8px}
+.notes ul{margin:0;padding-inline-start:20px;display:grid;gap:6px}
+</style>
+
+<div class="wrap" dir="rtl">
+  <h1>צ'אט בקשות שינוי</h1>
+  <p class="lede">Mockups for the in-site chat that sends change requests to the agent. Phone width, the site's own colours and fonts. All texts are examples. Draft 1, 29.11.2026.</p>
+
+  <div class="board">
+
+    <!-- A -->
+    <figure>
+      <div class="phone">
+        <div class="hdr"><span class="tools"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg> השם שלו</span>
+          <span class="brand">סנפלינג ישראל <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="#F2E2C4" stroke-width="2"><path d="m8 3 4 8 5-5 5 15H2L8 3z"/></svg></span></div>
+        <div class="content">
+          <p class="ttl">סנפלינג – נקודות גלישה בכל הארץ</p>
+          <p class="sub">בחרו אזור ורמת קושי ומצאו את המסלול הבא שלכם.</p>
+          <div class="tiles"><div class="tile">האזור האישי</div><div class="tile">חנות סנפלינג</div></div>
+          <div class="map">
+            <span class="pin" style="background:#D69A1C;top:16%;right:34%"></span>
+            <span class="pin" style="background:#C0392B;top:42%;right:30%"></span>
+            <span class="pin" style="background:#C0392B;top:62%;right:44%"></span>
+            <span class="pin" style="background:#2F7A4F;top:84%;right:40%"></span>
+          </div>
+        </div>
+        <div class="fab"><span class="dot"></span><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01"/></svg> בקשת שינוי</div>
+      </div>
+      <figcaption><b>A · The way in</b>A round button at the bottom-left of every page, shown only to admins. The small green dot means the agent's machine is on. Amber means it's off, and requests will wait.</figcaption>
+    </figure>
+
+    <!-- B -->
+    <figure>
+      <div class="phone">
+        <div class="chathdr"><span class="back">→</span><div class="who"><b>הבוט של האתר</b><span><i class="live"></i> מחובר · עונה תוך חצי דקה</span></div><span class="newbtn">שיחה חדשה</span></div>
+        <div class="thread">
+          <span class="day">היום</span>
+          <div class="msg bot">היי! תכתוב במילים שלך מה לשנות באתר, ואני אבנה ואעלה את זה. אפשר גם לצרף צילום מסך.<br><span style="color:var(--s-muted-fg);font-size:13px">למשל: "הסימנים במפה קטנים מדי", "תוסיף עמוד של ציוד מומלץ"</span></div>
+        </div>
+        <div class="composer"><span class="send dim">↑</span><div class="field">מה לשנות?</div><span style="font-size:20px;color:var(--s-muted-fg);padding-bottom:8px">📎</span></div>
+      </div>
+      <figcaption><b>B · First message of the day</b>A new day starts a fresh agent session. "שיחה חדשה" starts one sooner. Free text only: he writes in his own words. The examples in the greeting are just hints.</figcaption>
+    </figure>
+
+    <!-- C -->
+    <figure>
+      <div class="phone">
+        <div class="chathdr"><span class="back">→</span><div class="who"><b>הבוט של האתר</b><span><i class="live"></i> עובד על בקשה</span></div><span class="newbtn">שיחה חדשה</span></div>
+        <div class="thread">
+          <div class="msg me">הסימנים במפה קטנים מדי בטלפון, תגדיל אותם<span class="meta">14:02 · נשלח</span></div>
+          <div class="sys">✓ הבקשה התקבלה (14:02)</div>
+          <div class="msg bot">הבנתי: להגדיל את הסימנים של נקודות הסנפלינג במפה, בעיקר בטלפון, בערך פי 1.5. זה ייקח בערך 3–5 דקות. אגיד לך מתי לרענן.<span class="meta">14:03</span></div>
+          <div class="status">
+            <div class="row"><b>בעבודה</b><span class="eta">2:10 · נשארו כ־2 דק׳</span></div>
+            <div class="steps"><i class="done"></i><i class="done"></i><i class="now"></i><i></i></div>
+            <div class="steplbl"><span>הבנה</span><span>שינוי</span><span>בדיקה</span><span>העלאה</span></div>
+          </div>
+        </div>
+        <div class="composer"><span class="send dim">↑</span><div class="field">אפשר לכתוב עוד בזמן שאני עובד</div></div>
+      </div>
+      <figcaption><b>C · Understood, working</b>The watcher picks the request up within 30 seconds, and the agent replies with what it understood and how long it will take. The progress card updates by itself, so there's no need to refresh. A message sent now waits for the next turn.</figcaption>
+    </figure>
+
+    <!-- D -->
+    <figure>
+      <div class="phone">
+        <div class="chathdr"><span class="back">→</span><div class="who"><b>הבוט של האתר</b><span><i class="live"></i> מחובר</span></div><span class="newbtn">שיחה חדשה</span></div>
+        <div class="thread">
+          <div class="msg me">הסימנים במפה קטנים מדי בטלפון, תגדיל אותם</div>
+          <div class="msg bot">הבנתי: להגדיל את הסימנים… 3–5 דקות.</div>
+          <div class="done-card">
+            <div><b>✓ מוכן, עלה לאתר (14:07)</b><br>הסימנים במפה גדולים פי 1.5 בטלפון ונשארו באותו גודל במחשב.</div>
+            <div class="btnrow"><span class="btn pri">↻ רענן את הדף</span><span class="btn ghost">בטל את השינוי</span></div>
+          </div>
+        </div>
+        <div class="composer"><span class="send">↑</span><div class="field typed">עכשיו קצת יותר קטן</div></div>
+      </div>
+      <figcaption><b>D · Done</b>"Refresh the page" reloads the page he's on. "Undo the change" puts back the previous version (after a confirmation, frame G). A follow-up like "a bit smaller" goes to the same agent, which remembers what "it" is.</figcaption>
+    </figure>
+
+    <!-- E -->
+    <figure>
+      <div class="phone">
+        <div class="chathdr"><span class="back">→</span><div class="who"><b>הבוט של האתר</b><span><i class="live"></i> מחכה לתשובה שלך</span></div><span class="newbtn">שיחה חדשה</span></div>
+        <div class="thread">
+          <div class="msg me">תשנה את הכפתור לכתום</div>
+          <div class="msg bot">איזה כפתור? בעמוד הבית יש שניים:<br>1. "הצג רשימה" מעל המפה<br>2. "בקשת שינוי" (הכפתור שלי)</div>
+          <div class="chips"><span class="chip">הצג רשימה</span><span class="chip">בקשת שינוי</span><span class="chip">שניהם</span></div>
+        </div>
+        <div class="composer"><span class="send dim">↑</span><div class="field">תשובה…</div></div>
+      </div>
+      <figcaption><b>E · The agent asks first</b>When a request is unclear, the agent asks before changing anything. When it can, it offers answer chips. The request waits until he replies.</figcaption>
+    </figure>
+
+    <!-- F -->
+    <figure>
+      <div class="phone">
+        <div class="chathdr"><span class="back">→</span><div class="who"><b>הבוט של האתר</b><span><i class="live off"></i> השרת כבוי</span></div><span class="newbtn">שיחה חדשה</span></div>
+        <div class="thread">
+          <div class="warn-card">השרת של הבוט כבוי עכשיו. אפשר לשלוח בקשה, והיא תחכה ותתחיל כשהוא יעלה.</div>
+          <div class="msg me">תוסיף לנקודה "נחל צין" תמונה מהטיול<span class="meta">22:41 · ממתין לשרת</span></div>
+          <div class="sys">— למחרת —</div>
+          <div class="bad-card"><b>לא הצלחתי הפעם.</b> הבדיקות נכשלו אחרי השינוי, אז לא העליתי כלום. האתר נשאר כמו שהיה. אבא קיבל הודעה.</div>
+        </div>
+        <div class="composer"><span class="send dim">↑</span><div class="field">מה לשנות?</div></div>
+      </div>
+      <figcaption><b>F · Offline, and when it fails</b>While the machine is off, a request is stored and waits. "Server is off" is read from the watcher's last check-in (no check-in for more than 6 min). If the build or tests fail, nothing goes live and the owner gets notified.</figcaption>
+    </figure>
+
+    <!-- G -->
+    <figure>
+      <div class="phone">
+        <div class="chathdr"><span class="back">→</span><div class="who"><b>הבוט של האתר</b><span><i class="live"></i> מחובר</span></div><span class="newbtn">שיחה חדשה</span></div>
+        <div class="thread">
+          <div class="done-card"><div><b>✓ מוכן, עלה לאתר (14:07)</b><br>הסימנים במפה גדולים פי 1.5 בטלפון.</div></div>
+        </div>
+        <div class="composer"><span class="send dim">↑</span><div class="field">מה לשנות?</div></div>
+        <div class="scrim"><div class="dialog">
+          <h3>לבטל את השינוי?</h3>
+          <div>"הסימנים במפה גדולים פי 1.5" יבוטל, והאתר יחזור לגרסה של 14:02. זה לוקח בערך 2 דקות.</div>
+          <div class="btnrow"><span class="btn bad">בטל את השינוי</span><span class="btn ghost">השאר</span></div>
+        </div></div>
+      </div>
+      <figcaption><b>G · Undo</b>Undo reverts the most recent change only (one step back each time). It runs through the same queue, so it also shows "working" and then "done, refresh".</figcaption>
+    </figure>
+
+  </div>
+
+  <section class="notes">
+    <h2>Open points</h2>
+    <ul>
+      <li>Placement: a floating button (A) vs. an item in the menu. The floating button is one tap away on every page; it's admin-only, so visitors never see it.</li>
+      <li>Screenshot attachment (📎 in B): useful for "this thing here", and it reuses the existing photo upload. It could also wait for a second version.</li>
+      <li>Where the owner gets told about failures: an email, or a line in the admin messages page.</li>
+    </ul>
+  </section>
+</div>
