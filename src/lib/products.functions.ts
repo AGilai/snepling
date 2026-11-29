@@ -1,20 +1,11 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireAuth } from "@/lib/auth-middleware";
+import { productSchema } from "@/lib/content-schemas";
 import { requireAdmin } from "@/lib/roles";
 import { getDb } from "@/server/db";
 import * as repo from "@/server/repos";
 
-const productSchema = z.object({
-  id: z.string().uuid().optional(),
-  name: z.string().trim().min(1).max(200),
-  description: z.string().trim().max(3000),
-  category: z.string().trim().max(100),
-  price: z.coerce.number().min(0).max(1000000),
-  image_url: z.string().trim().max(1000).nullable(),
-  active: z.boolean(),
-  sort_order: z.coerce.number().int().min(0).max(10000),
-});
 export type Product = z.infer<typeof productSchema> & { id: string };
 
 export const listPublicProducts = createServerFn({ method: "GET" }).handler(async () => {

@@ -1,11 +1,11 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireAuth } from "@/lib/auth-middleware";
+import { contentSchema } from "@/lib/content-schemas";
 import { requireAdmin } from "@/lib/roles";
 import { getDb } from "@/server/db";
 import * as repo from "@/server/repos";
 
-const contentSchema = z.object({ key: z.string().trim().min(1).max(120), content: z.record(z.string(), z.string().max(5000)) });
 const profileSchema = z.object({ displayName: z.string().trim().min(1).max(100), jobTitle: z.string().trim().min(1).max(100), avatarUrl: z.string().trim().url().max(1000).or(z.literal("")) });
 
 export const getPublicContent = createServerFn({ method: "GET" }).handler(async () => {
