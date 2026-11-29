@@ -4,6 +4,9 @@
 # Runs as the snepling deployer role (profile "snepling"). Without args terraform shows the plan and asks to confirm.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# The change chat pushes commits to origin/main: deploying from a checkout that lacks them would undo them on the site.
+git fetch origin
+if ! git merge-base --is-ancestor origin/main HEAD; then echo "behind origin/main: pull first" >&2; exit 1; fi
 export AWS_PROFILE="${AWS_PROFILE:-snepling}" AWS_REGION=il-central-1
 BUN="${BUN:-$HOME/tools/bun/node_modules/.bin/bun}"
 
