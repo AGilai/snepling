@@ -22,7 +22,7 @@ export type TickDeps = {
   now: () => Date;
   runner: Runner;
   /** `refresh: true` only when a request is about to start; otherwise return the cached usage (or null) without probing. */
-  usage: (opts: { refresh: boolean }) => Usage | null | Promise<Usage | null>;
+  usage: (opts: { refresh: boolean; minIntervalMs?: number }) => Usage | null | Promise<Usage | null>;
   limits: Limits;
   /** True when a run is genuinely in progress (run.pid is alive). */
   runAlive: () => boolean;
@@ -34,6 +34,7 @@ export type TickDeps = {
 
 export const STUCK_TWICE = "נתקעתי פעמיים, נסה שוב או נסח אחרת";
 export const FAILED_TEXT = "לא הצלחתי הפעם. האתר נשאר כמו שהיה.";
+export const SESSION_PROBE_EVERY_MS = 30 * 60_000;
 export const QUESTION_ACTIVE_MS = 10 * 60_000;
 
 const TZ = "Asia/Jerusalem";
@@ -68,7 +69,7 @@ export async function tick(db: Db, deps: TickDeps): Promise<"idle" | "active"> {
         await postAgentMessage(db, { conversation_id: r.conversation_id, request_id: r.id, author: "agent", kind: "failed", text: STUCK_TWICE }, now);
         log(`stale ${r.id}: failed`);
       } else {
-        await updateRequest(db, r.id, { status: "queued", attempts });
+        await updateRequest(db, r.id, { status: "queued", attempts, started_at: undefined, step: undefined }); // retry is a fresh start
         log(`stale ${r.id}: requeued`);
       }
     }
@@ -79,7 +80,15 @@ export async function tick(db: Db, deps: TickDeps): Promise<"idle" | "active"> {
   const checking = !!req && !continuation;
 
   // Probe only when a new request is waiting; otherwise use the cache, and unknown means "not blocked".
-  let budget = budgetCheck(await deps.usage({ refresh: checking }), now, deps.limits);
+  // A request blocked until a known future time is not probed for before then (probes keep the machine awake).
+  const waitUntil = prev && !prev.budget.ok && prev.budget.next_open_at ? new Date(prev.budget.next_open_at) : null;
+  const sessionBlocked = !!prev && !prev.budget.ok && prev.budget.reason === "session" && !prev.budget.next_open_at;
+  let budget: ReturnType<typeof budgetCheck>;
+  if (checking && waitUntil && waitUntil > now) {
+    budget = { ok: false, reason: (prev!.budget.reason as "session" | "weekly" | "probe") ?? "weekly", nextOpenAt: waitUntil };
+  } else {
+    budget = budgetCheck(await deps.usage({ refresh: checking, ...(checking && sessionBlocked ? { minIntervalMs: SESSION_PROBE_EVERY_MS } : {}) }), now, deps.limits);
+  }
   if (!checking && !budget.ok && budget.reason === "probe") budget = { ok: true };
   lastBudget = budget.ok ? { ok: true } : { ok: false, reason: budget.reason, next_open_at: budget.nextOpenAt ? budget.nextOpenAt.toISOString() : null };
   await heartbeat();
@@ -124,7 +133,9 @@ export async function tick(db: Db, deps: TickDeps): Promise<"idle" | "active"> {
 
   // Active: queued/working, or waiting_reply while its latest question is under 10 min old.
   const all = (await db.list("CHANGE")) as ChangeRequest[];
-  if (all.some((r) => r.status === "queued" || r.status === "working")) return "active";
+  // A new request blocked by the budget is not "active": the loop exits and cron retries it later.
+  const blockedNew = checking && !budget.ok;
+  if (all.some((r) => r.status === "working" || (r.status === "queued" && !(blockedNew && !r.started_at)))) return "active";
   const waiting = all.filter((r) => r.status === "waiting_reply");
   if (!waiting.length) return "idle";
   const chat = (await db.list("CHAT")) as ChatMessage[];
@@ -206,12 +217,12 @@ function cachedUsage(): Usage | null {
   try { return parseProbe(readFileSync(PROBE, "utf8"), statSync(PROBE).mtime); } catch { return null; }
 }
 
-async function refreshProbe(log: (l: string) => void) {
+async function refreshProbe(log: (l: string) => void, minIntervalMs = PROBE_BACKOFF_MS) {
   const attemptFile = join(STATE, "probe-attempt");
   const cacheAge = existsSync(PROBE) ? Date.now() - statSync(PROBE).mtimeMs : Infinity;
   if (cacheAge < PROBE_BACKOFF_MS) return;
   const lastAttempt = existsSync(attemptFile) ? statSync(attemptFile).mtimeMs : 0;
-  if (Date.now() - lastAttempt < PROBE_BACKOFF_MS) return;
+  if (Date.now() - lastAttempt < minIntervalMs) return;
   mkdirSync("/tmp/claude", { recursive: true });
   try {
     if (existsSync(PROBE_LOCK) && Date.now() - statSync(PROBE_LOCK).mtimeMs > 90_000) rmdirSync(PROBE_LOCK);
@@ -233,8 +244,8 @@ async function refreshProbe(log: (l: string) => void) {
   }
 }
 
-async function readUsage(refresh: boolean, log: (l: string) => void): Promise<Usage | null> {
-  if (refresh) { try { await refreshProbe(log); } catch (e) { log(`usage refresh error: ${e}`); } }
+async function readUsage(refresh: boolean, log: (l: string) => void, minIntervalMs?: number): Promise<Usage | null> {
+  if (refresh) { try { await refreshProbe(log, minIntervalMs); } catch (e) { log(`usage refresh error: ${e}`); } }
   return cachedUsage();
 }
 
@@ -254,7 +265,7 @@ export async function main(runner: Runner) {
     const pidPath = join(STATE, "run.pid");
     const deps: TickDeps = {
       now: () => new Date(), runner, limits, log,
-      usage: ({ refresh }) => readUsage(refresh, log),
+      usage: ({ refresh, minIntervalMs }) => readUsage(refresh, log, minIntervalMs),
       runAlive: () => isRunAlive(pidPath),
       spoolPath: join(STATE, "spool.jsonl"),
     };

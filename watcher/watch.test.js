@@ -49,7 +49,7 @@ describe("tick", () => {
     const db = memoryDb();
     await postUserMessage(db, { text: "שנה", userId: "u", now });
     const { deps, calls } = mk({ usage: blockedUsage });
-    expect(await tick(db, deps)).toBe("active");
+    expect(await tick(db, deps)).toBe("idle");
     await tick(db, deps);
     expect(calls.length).toBe(0);
     expect((await msgs(db)).filter((m) => m.kind === "budget").length).toBe(1);
@@ -154,6 +154,52 @@ describe("fix round 1", () => {
     expect(acquireLock(p, "no-such-marker-xyz")).toBeTruthy(); // pid reused by another program
     writeFileSync(p, "garbage");
     expect(acquireLock(p, "bun")).toBeTruthy();
+  });
+});
+
+describe("fix round 2", () => {
+  test("stale requeue clears started_at/step so the retry is a fresh start with budget gate and pickup line", async () => {
+    const db = memoryDb();
+    const { request } = await postUserMessage(db, { text: "שנה", userId: "u", now });
+    await db.put("CHANGE", request.id, { ...request, status: "working", started_at: now.toISOString(), step: "change" });
+    const { deps, calls } = mk({ usage: blockedUsage });
+    expect(await tick(db, deps)).toBe("idle");
+    let r = (await reqs(db))[0];
+    expect(r).toMatchObject({ status: "queued", attempts: 1 });
+    expect(r.started_at).toBeUndefined();
+    expect(r.step).toBeUndefined();
+    expect(calls.length).toBe(0);
+    expect((await msgs(db)).filter((m) => m.kind === "budget").length).toBe(1);
+    await tick(db, mk({ usage: okUsage }).deps);
+    expect((await msgs(db)).filter((m) => m.author === "system").length).toBe(1);
+  });
+  test("weekly block with future next_open_at: no probe, idle; after it, probe again", async () => {
+    const db = memoryDb();
+    await postUserMessage(db, { text: "שנה", userId: "u", now });
+    const calls = [];
+    const weeklyBlocked = () => ({ ...okUsage(), weeklyPct: 90 });
+    const usage = (o) => { calls.push(o); return weeklyBlocked(); };
+    expect(await tick(db, mk({ usage }).deps)).toBe("idle");
+    expect(calls.length).toBe(1);
+    const next = new Date((await db.get("AGENT", "heartbeat")).budget.next_open_at);
+    expect(next > now).toBe(true);
+    expect(await tick(db, mk({ usage }).deps)).toBe("idle");
+    expect(calls.length).toBe(1);
+    expect((await msgs(db)).filter((m) => m.kind === "budget").length).toBe(1);
+    const later = new Date(next.getTime() + 1000);
+    await tick(db, mk({ usage: (o) => { calls.push(o); return { ...okUsage(), probedAt: later }; }, now: () => later }).deps);
+    expect(calls.length).toBe(2);
+    expect(calls[1].refresh).toBe(true);
+  });
+  test("session block: probe interval 30 min is requested", async () => {
+    const db = memoryDb();
+    await postUserMessage(db, { text: "שנה", userId: "u", now });
+    const calls = [];
+    const usage = (o) => { calls.push(o); return blockedUsage(); };
+    await tick(db, mk({ usage }).deps);
+    await tick(db, mk({ usage }).deps);
+    expect(calls[0].minIntervalMs).toBeUndefined();
+    expect(calls[1].minIntervalMs).toBe(30 * 60_000);
   });
 });
 
