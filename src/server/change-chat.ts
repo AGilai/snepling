@@ -11,6 +11,7 @@ export type ChatMessage = {
   kind: "text" | "question" | "ack" | "done" | "failed" | "budget" | "offline";
   text: string;
   choices?: string[];
+  eta_minutes?: number;
   request_id?: string;
   created_at: string;
 };
@@ -31,6 +32,8 @@ export type ChangeRequest = {
   undo_of?: string;
   error?: string;
   attempts: number;
+  summary?: string;
+  budget_notified?: boolean;
   created_at: string;
 };
 
