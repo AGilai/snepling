@@ -32,7 +32,7 @@ export function ChangeChatButton() {
   return (
     <Link
       to="/changes"
-      className="fixed bottom-4 left-4 z-[900] flex min-h-11 items-center gap-2 rounded-full bg-primary px-4 py-2.5 text-sm font-bold text-primary-foreground shadow-lg shadow-primary/40 transition-colors hover:bg-primary/90"
+      className="fixed bottom-4 left-4 z-[900] flex min-h-14 items-center gap-2.5 rounded-full bg-primary px-6 py-3.5 text-base font-bold text-primary-foreground shadow-lg shadow-primary/40 transition-colors hover:bg-primary/90"
     >
       <span className={`h-2.5 w-2.5 rounded-full ring-2 ring-primary ${online === false ? "bg-amber-400" : online ? "bg-emerald-300" : "bg-primary-foreground/50"}`} aria-hidden />
       <Bot className="h-5 w-5" aria-hidden />
