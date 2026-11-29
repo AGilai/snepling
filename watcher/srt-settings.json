@@ -5,19 +5,28 @@
   },
   "filesystem": {
     "denyRead": [
-      "/home/ubuntu/.aws",
-      "/home/ubuntu/.ssh",
-      "/home/ubuntu/.claude/.credentials.json"
+      "/home/ubuntu"
     ],
     "allowWrite": [
       "/home/ubuntu/work/snepling-agent",
       "/home/ubuntu/.local/state/change-watch/run",
       "/tmp"
     ],
-    "denyWrite": []
+    "denyWrite": [
+      "/home/ubuntu/work/snepling-agent/.git",
+      "/home/ubuntu/work/snepling-agent/infra"
+    ],
+    "allowRead": [
+      "/home/ubuntu/work/snepling-agent",
+      "/home/ubuntu/work/snepling/watcher",
+      "/home/ubuntu/.local/state/change-watch/run",
+      "/home/ubuntu/tools/bun",
+      "/home/ubuntu/.bun",
+      "/home/ubuntu/.npm",
+      "/home/ubuntu/.cache"
+    ]
   },
   "ripgrep": {
-    "command": "/home/ubuntu/.local/share/claude/versions/2.1.332",
-    "argv0": "rg"
+    "command": "/usr/bin/rg"
   }
 }

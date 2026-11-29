@@ -1,22 +1,66 @@
 {
+  "disableAllHooks": true,
   "sandbox": {
     "enabled": true,
     "failIfUnavailable": true,
     "autoAllowBashIfSandboxed": true,
     "allowUnsandboxedCommands": false,
     "filesystem": {
-      "allowWrite": ["/home/ubuntu/work/snepling-agent", "/home/ubuntu/.local/state/change-watch/run"],
-      "denyRead": ["~/.aws", "~/.ssh", "~/.claude/.credentials.json"]
+      "allowWrite": [
+        "/home/ubuntu/work/snepling-agent",
+        "/home/ubuntu/.local/state/change-watch/run"
+      ],
+      "denyWrite": [
+        "/home/ubuntu/work/snepling-agent/.git",
+        "/home/ubuntu/work/snepling-agent/infra"
+      ],
+      "denyRead": [
+        "~/"
+      ],
+      "allowRead": [
+        "/home/ubuntu/work/snepling-agent",
+        "/home/ubuntu/work/snepling/watcher",
+        "/home/ubuntu/.local/state/change-watch/run",
+        "/home/ubuntu/tools/bun",
+        "/home/ubuntu/.bun",
+        "/home/ubuntu/.npm",
+        "/home/ubuntu/.cache"
+      ]
     },
     "network": {
-      "allowedDomains": ["api.anthropic.com"]
+      "allowedDomains": [
+        "api.anthropic.com"
+      ]
     }
   },
   "permissions": {
+    "defaultMode": "dontAsk",
+    "allow": [
+      "Edit(//home/ubuntu/work/snepling-agent/src/**)",
+      "Edit(//home/ubuntu/work/snepling-agent/public/**)",
+      "Edit(//home/ubuntu/.local/state/change-watch/run/**)",
+      "Read(//home/ubuntu/work/snepling-agent/**)",
+      "Read(//home/ubuntu/work/snepling/watcher/**)",
+      "Read(//home/ubuntu/.local/state/change-watch/run/**)"
+    ],
     "deny": [
-      "Read(~/.aws/**)", "Read(~/.ssh/**)", "Read(~/.claude/.credentials.json)",
-      "Bash(aws:*)", "Bash(terraform:*)", "Bash(git push:*)", "Bash(ssh:*)",
-      "WebFetch", "WebSearch"
+      "Read(~/.aws/**)",
+      "Read(~/.ssh/**)",
+      "Read(~/.claude/**)",
+      "Read(~/.claude.json)",
+      "Read(~/.config/**)",
+      "Edit(//home/ubuntu/work/snepling/**)",
+      "Edit(~/.claude/**)",
+      "Edit(//home/ubuntu/work/snepling-agent/infra/**)",
+      "Edit(//home/ubuntu/work/snepling-agent/.git/**)",
+      "Edit(//home/ubuntu/work/snepling-agent/watcher/**)",
+      "Bash(aws *)",
+      "Bash(terraform *)",
+      "Bash(git push *)",
+      "Bash(ssh *)",
+      "WebFetch",
+      "WebSearch",
+      "mcp__*"
     ]
   }
 }
