@@ -57,6 +57,23 @@ CloudFront (`/assets/*` from S3; everything else to the API, uncached, all cooki
 - Make someone an admin: `aws cognito-idp admin-add-user-to-group --user-pool-id <id> --username <email> --group-name admin`.
 - `SITE_ORIGINS` (comma list, Terraform var `extra_site_origins`) must hold the custom domain once it exists, for the CSRF check and media-bucket CORS.
 
+## Change chat (admin asks for changes, an agent ships them)
+Admins see a floating "בקשת שינוי" button → `/changes`. Requests go to DynamoDB (`CHAT`, `CHANGE`, `AGENT` items,
+`src/server/change-chat.ts`). A watcher on this machine (cron `*/5`, 30 s loop while active) runs a sandboxed
+`claude -p --model sonnet` per request in `~/work/snepling-agent`, then checks, commits as the change bot, pushes to `main`
+and deploys (Lambda code + S3 only) from `~/work/snepling-deploy`. Content requests (text, spots, products, courses) are
+written to DynamoDB with snapshots for undo. Design: `docs/superpowers/specs/2026-11-29-change-chat-design.md`; details and
+sandbox evidence: `watcher/README.md`.
+- **The bot pushes to `main`: always `git pull` before working or deploying.** `infra/deploy.sh` refuses when behind origin/main.
+- The watcher runs from a pinned bundle in `~/.local/share/change-watch/` (not from this checkout). After changing `watcher/`
+  run `bash watcher/install.sh` (it refuses if bot commits touched bundle inputs until reviewed: `--i-reviewed`).
+- State and logs: `~/.local/state/change-watch/` (`log`, `cron.log`, `run/`, `sessions.json`, optional `limits.json`).
+- Budget: no new request at ≥70% session or above the weekly day line (Sat-after-reset/Sun 15, Mon 35, Tue 55, Wed 75,
+  Thu/Fri/Sat-before-reset 95). Undo is never gated.
+- Disable: comment out the cron line. Sandbox needs `/etc/apparmor.d/bwrap` (userns for bwrap) and global
+  `@anthropic-ai/sandbox-runtime` (seccomp, `srt`).
+- Partial failure after push (rare): the request is `failed` with `commit` stored; undo isn't offered, recover by hand.
+
 ## Gotchas
 - Behind CloudFront the app sees the API Gateway hostname, not the public one. Never build absolute URLs from the request host.
 - Cookies set in a response are not readable by `getCookie` in the same request: build the session from the new token (see `signIn`).
