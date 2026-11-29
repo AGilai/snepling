@@ -317,6 +317,10 @@ export async function main(runner: Runner, selfPath: string = import.meta.path) 
 
 if (import.meta.main) {
   const { runClaude } = await import("./run-claude.ts");
-  if (process.argv.includes("--selftest")) { console.log("OK"); process.exit(0); } // modules loaded, no AWS
+  if (process.argv.includes("--selftest")) { // modules loaded and the DynamoDB client constructs; no network call
+    const { dynamoDb } = await import("../src/server/db.ts");
+    dynamoDb("snepling-main", "il-central-1");
+    console.log("OK"); process.exit(0);
+  }
   await main(runClaude);
 }

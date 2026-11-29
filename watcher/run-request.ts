@@ -147,7 +147,7 @@ function readDataChanges(p: Paths): DataChange[] {
 export const MAX_SNAPSHOT_BYTES = 300_000;
 export async function snapshotBytes(db: Db, changes: DataChange[]): Promise<number> {
   let n = 0;
-  for (const c of changes) n += JSON.stringify({ type: c.type, id: c.id, before: (await db.get(c.type, c.id)) ?? null }).length;
+  for (const c of changes) n += Buffer.byteLength(JSON.stringify({ type: c.type, id: c.id, before: (await db.get(c.type, c.id)) ?? null }), "utf8"); // UTF-8 bytes (Hebrew = 2 per char), as DynamoDB counts
   return n;
 }
 

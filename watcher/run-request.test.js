@@ -234,6 +234,20 @@ describe("runRequest (change)", () => {
     expect((await db.get("CHANGE", req.id)).snapshots).toBeUndefined();
   });
 
+  test("Hebrew snapshot under 300K chars but over 300 KB bytes fails before anything is written", async () => {
+    const t = "א".repeat(200_000); // 200K UTF-16 units, 400 KB UTF-8
+    const s = setup({ agent: ({ paths }) => {
+      writeFileSync(join(paths.run, "data-changes.json"), JSON.stringify([{ type: "CONTENT", id: "home", item: { key: "home", content: { t: "new" } } }]));
+    } });
+    const db = memoryDb();
+    await db.put("CONTENT", "home", { key: "home", content: { t }, updated_by: "u", updated_at: now.toISOString() });
+    const req = await mkReq(db);
+    expect(await s.runner(req, ctxFor(db, s.paths))).toBe("failed");
+    expect((await db.get("CHANGE", req.id)).error).toContain("גדול מדי");
+    expect((await db.get("CONTENT", "home")).content.t).toBe(t);
+    expect((await db.get("CHANGE", req.id)).snapshots).toBeUndefined();
+  });
+
   test("resumed request: --resume and the answer is in the prompt", async () => {
     const s = setup({ agent: ({ paths }) => { spoolWrite(paths, { op: "ask", text: "איזה כפתור?" }); } });
     const db = memoryDb();

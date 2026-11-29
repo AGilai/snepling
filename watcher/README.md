@@ -4,7 +4,8 @@ agent-made code would otherwise run unsandboxed with AWS and SSH access. Instead
 (`watch.js`, `chat-cli.js`, plus copies of `agent-settings.json`, `srt-settings.json`, `agent-prompt.md`). All runtime paths come from there.
 - First install and after every deliberate change to `watcher/` (and to what it imports), reviewed by the owner: `watcher/install.sh`, then check the printed crontab line is installed (`crontab -e`; the script never edits it):
   `*/5 * * * * PATH=/home/ubuntu/.local/bin:/usr/local/bin:/usr/bin:/bin /home/ubuntu/tools/bun/node_modules/.bin/bun /home/ubuntu/.local/share/change-watch/watch.js >> /home/ubuntu/.local/state/change-watch/cron.log 2>&1`
-- Idempotent. It ends with `watch.js --selftest` (loads all modules, prints OK, no AWS). `watch.js` refuses to start (log line + exit 1) when it is not the pinned file.
+- Idempotent. It ends with `watch.js --selftest` (loads all modules, constructs the DynamoDB client, prints OK, no network). `watch.js` refuses to start (log line + exit 1) when it is not the pinned file.
+- Review guard: after a successful install the script writes the HEAD sha to `~/.local/share/change-watch/installed-from`. On the next run it lists the bundle inputs (from `bun build --metafile`, repo files only, plus `package.json`/`bun.lock`) and refuses if any commit by `bot@snepling.local` in `<installed-from>..HEAD` touched them, printing those commits. Review them, then `watcher/install.sh --i-reviewed`. The first install (no stamp) just proceeds; a stamp not in the checkout also refuses.
 - The agent's chat command is `bun ~/.local/share/change-watch/chat-cli.js ...`; the agent never needs `~/work/snepling`.
 
 ## Operating notes
