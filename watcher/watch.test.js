@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, appendFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { memoryDb } from "../src/server/db.ts";
 import { postUserMessage, getChat } from "../src/server/change-chat.ts";
 import { DEFAULT_LIMITS } from "./budget.ts";
-import { tick } from "./watch.ts";
+import { tick, acquireLock, bootId, budgetText, FAILED_TEXT } from "./watch.ts";
 import { readSpool, relay } from "./spool.ts";
 
 const now = new Date("2026-12-07T12:00:00+02:00");
@@ -41,7 +41,7 @@ describe("tick", () => {
   test("runner waiting_reply keeps it active", async () => {
     const db = memoryDb();
     await postUserMessage(db, { text: "שנה", userId: "u", now });
-    const r = await tick(db, mk({ runner: async () => "waiting_reply" }).deps);
+    const r = await tick(db, mk({ runner: async (req) => { await relay(db, req.id, [{ op: "ask", text: "?" }], () => now); return "waiting_reply"; } }).deps);
     expect((await reqs(db))[0].status).toBe("waiting_reply");
     expect(r).toBe("active");
   });
@@ -79,6 +79,81 @@ describe("tick", () => {
     const r = await tick(db, mk({ runAlive: () => true }).deps);
     expect((await reqs(db))[0]).toMatchObject({ status: "working", attempts: 0 });
     expect(r).toBe("active");
+  });
+});
+
+describe("fix round 1", () => {
+  test("I1: waiting_reply is active only while the question is under 10 min old", async () => {
+    const db = memoryDb();
+    await postUserMessage(db, { text: "שנה", userId: "u", now });
+    let t = now;
+    const deps = mk({ now: () => t, runner: async (req, ctx) => { await relay(db, req.id, [{ op: "ask", text: "?" }], () => t); return "waiting_reply"; } }).deps;
+    expect(await tick(db, deps)).toBe("active");
+    t = new Date(now.getTime() + 9 * 60_000);
+    expect(await tick(db, deps)).toBe("active");
+    t = new Date(now.getTime() + 11 * 60_000);
+    expect(await tick(db, deps)).toBe("idle");
+  });
+  test("I2: heartbeat stays fresh while a long runner is in flight, ctx.heartbeat exists", async () => {
+    const db = memoryDb();
+    await postUserMessage(db, { text: "שנה", userId: "u", now });
+    let n = 0;
+    let seen = [];
+    const runner = async (req, ctx) => {
+      expect(typeof ctx.heartbeat).toBe("function");
+      for (let i = 0; i < 4; i++) { await new Promise((r) => setTimeout(r, 25)); seen.push((await db.get("AGENT", "heartbeat")).last_check_at); }
+      return "done";
+    };
+    await tick(db, mk({ runner, heartbeatEveryMs: 10, now: () => new Date(now.getTime() + 1000 * n++) }).deps);
+    expect(new Set(seen).size).toBeGreaterThan(1);
+  });
+  test("I3: probe only refreshes when something is queued; unknown budget is ok", async () => {
+    const db = memoryDb();
+    const opts = [];
+    const { deps } = mk({ usage: (o) => { opts.push(o.refresh); return null; } });
+    await tick(db, deps);
+    expect(opts).toEqual([false]);
+    expect((await db.get("AGENT", "heartbeat")).budget).toEqual({ ok: true });
+    await postUserMessage(db, { text: "שנה", userId: "u", now });
+    await tick(db, deps);
+    expect(opts[1]).toBe(true);
+  });
+  test("M3: an answered question continues without budget check or pickup line", async () => {
+    const db = memoryDb();
+    const { request } = await postUserMessage(db, { text: "שנה", userId: "u", now });
+    await db.put("CHANGE", request.id, { ...request, status: "queued", started_at: now.toISOString(), step: "change" });
+    const { deps, calls } = mk({ usage: blockedUsage });
+    await tick(db, deps);
+    expect(calls.length).toBe(1);
+    expect((await reqs(db))[0]).toMatchObject({ status: "done", step: "change" });
+    expect((await msgs(db)).filter((m) => m.author === "system").length).toBe(0);
+  });
+  test("M6: failed runner gets a failed message once; budget text per spec", async () => {
+    const db = memoryDb();
+    await postUserMessage(db, { text: "שנה", userId: "u", now });
+    await tick(db, mk({ runner: async () => { throw new Error("x"); } }).deps);
+    const f = (await msgs(db)).filter((m) => m.kind === "failed");
+    expect(f.length).toBe(1);
+    expect(f[0].text).toBe(FAILED_TEXT);
+    expect(budgetText("session", null)).toBe("נגמר לי התקציב כרגע. הבקשה מחכה ואתחיל בעוד כמה שעות.");
+    expect(budgetText("weekly", new Date("2026-12-08T00:00:00+02:00"))).toMatch(/^נגמר לי התקציב להיום\. אפשר לשלוח, ואתחיל ב־.+ 00:00\.$/);
+  });
+  test("I4/M1: lock holds, stale (dead pid / other boot) is reclaimed", () => {
+    const d = mkdtempSync(join(tmpdir(), "lock-"));
+    const p = join(d, "watch.lock");
+    const rel = acquireLock(p, "bun");
+    expect(rel).toBeTruthy();
+    expect(acquireLock(p, "bun")).toBeNull();
+    rel();
+    expect(existsSync(p)).toBe(false);
+    writeFileSync(p, JSON.stringify({ pid: process.pid, boot_id: "old-boot" }));
+    const r2 = acquireLock(p, "bun");
+    expect(r2).toBeTruthy();
+    r2();
+    writeFileSync(p, JSON.stringify({ pid: process.pid, boot_id: bootId() }));
+    expect(acquireLock(p, "no-such-marker-xyz")).toBeTruthy(); // pid reused by another program
+    writeFileSync(p, "garbage");
+    expect(acquireLock(p, "bun")).toBeTruthy();
   });
 });
 
