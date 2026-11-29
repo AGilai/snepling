@@ -22,7 +22,7 @@
     "allowRead": [
       "/home/ubuntu/work/snepling-agent",
       "/home/ubuntu/work/snepling-deploy",
-      "/home/ubuntu/work/snepling/watcher",
+      "/home/ubuntu/.local/share/change-watch",
       "/home/ubuntu/.local/state/change-watch/run",
       "/home/ubuntu/tools/bun",
       "/home/ubuntu/.bun",

@@ -9,10 +9,13 @@ export function buildLine(argv: string[]): object | string {
   const flags: Record<string, string> = {};
   const pos: string[] = [];
   for (let i = 0; i < rest.length; i++) {
-    if (rest[i].startsWith("--")) {
-      if (rest[i + 1] === undefined) return USAGE;
-      flags[rest[i].slice(2)] = rest[++i];
-    } else pos.push(rest[i]);
+    const a = rest[i]!;
+    if (a.startsWith("--")) {
+      const v = rest[i + 1];
+      if (v === undefined) return USAGE;
+      flags[a.slice(2)] = v;
+      i++;
+    } else pos.push(a);
   }
   const text = pos[0]?.trim();
   switch (cmd) {

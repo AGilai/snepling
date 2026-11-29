@@ -1,5 +1,6 @@
 // Change-chat watcher: cron starts it every 5 min; it polls DynamoDB and hands requests to the runner.
 import { appendFileSync, closeSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Db } from "../src/server/db.ts";
@@ -79,7 +80,7 @@ export async function tick(db: Db, deps: TickDeps): Promise<"idle" | "active"> {
 
   const req = await nextQueued(db);
   const continuation = !!req?.started_at; // an answered question: not a new start
-  const checking = !!req && !continuation;
+  const checking = !!req && !continuation && req.kind !== "undo"; // an undo skips the budget gate and the probe
 
   // Probe only when a new request is waiting; otherwise use the cache, and unknown means "not blocked".
   // A request blocked until a known future time is not probed for before then (probes keep the machine awake).
@@ -175,7 +176,8 @@ export function identityAlive(id: Identity | null, marker: string | undefined, b
   return c !== null && (!marker || c.includes(marker));
 }
 
-const LOCK_MARKER = "watch.ts";
+/** Part of the command line cron uses (`bun ~/.local/share/change-watch/watch.js`), so a lock holder can be recognised. */
+const LOCK_MARKER = "change-watch/watch.js";
 
 /** O_EXCL lock file holding {pid, boot_id}. A stale lock is claimed by renaming it away first. Null when another instance holds it. */
 export function acquireLock(path: string, marker = LOCK_MARKER): (() => void) | null {
@@ -222,6 +224,11 @@ function cachedUsage(): Usage | null {
   try { return parseProbe(readFileSync(PROBE, "utf8"), statSync(PROBE).mtime); } catch { return null; }
 }
 
+function killGroup(pid: number | undefined) {
+  if (!pid) return;
+  try { process.kill(-pid, "SIGKILL"); } catch {}
+}
+
 /** Returns "skipped" when the probe was declined because of the attempt interval. */
 async function refreshProbe(log: (l: string) => void, minIntervalMs = PROBE_BACKOFF_MS): Promise<"skipped" | "done"> {
   const attemptFile = join(STATE, "probe-attempt");
@@ -237,10 +244,17 @@ async function refreshProbe(log: (l: string) => void, minIntervalMs = PROBE_BACK
   writeFileSync(attemptFile, String(Date.now()));
   const tmp = `${PROBE}.${process.pid}.tmp`;
   try {
-    const proc = Bun.spawn(["python3", join(homedir(), ".claude/widgets/usage_probe.py")], { stdout: Bun.file(tmp), stderr: "ignore" });
-    const timer = setTimeout(() => proc.kill(), PROBE_TIMEOUT_MS);
-    await proc.exited;
+    // Own process group, so a timeout also kills the `claude` child the probe starts. Cron's PATH has no ~/.local/bin, so give it one.
+    const path = [join(homedir(), ".local/bin"), "/usr/local/bin", "/usr/bin", "/bin"].join(":");
+    const out = openSync(tmp, "w");
+    let proc: ReturnType<typeof spawn>;
+    try { proc = spawn("python3", [join(homedir(), ".claude/widgets/usage_probe.py")], { stdio: ["ignore", out, "ignore"], detached: true, env: { ...process.env, PATH: path } }); }
+    finally { closeSync(out); }
+    const exited = new Promise<void>((r) => { proc.on("error", () => r()); proc.on("close", () => r()); });
+    const timer = setTimeout(() => killGroup(proc.pid), PROBE_TIMEOUT_MS);
+    await exited;
     clearTimeout(timer);
+    killGroup(proc.pid); // stragglers
     if (JSON.parse(readFileSync(tmp, "utf8")).session_pct != null) renameSync(tmp, PROBE);
     else log("usage probe returned no data");
   } catch { log("usage probe failed"); }
@@ -256,7 +270,21 @@ async function readUsage(refresh: boolean, log: (l: string) => void, minInterval
   return cachedUsage();
 }
 
-export async function main(runner: Runner) {
+/** limits.json overrides DEFAULT_LIMITS; `lines` is merged per weekday so a partial override keeps the other days. */
+export function mergeLimits(o: any): Limits {
+  const over = o && typeof o === "object" ? o : {};
+  return { ...DEFAULT_LIMITS, ...over, lines: { ...DEFAULT_LIMITS.lines, ...(over.lines && typeof over.lines === "object" ? over.lines : {}) } };
+}
+
+export const PINNED_BUNDLE = join(homedir(), ".local/share/change-watch/watch.js");
+
+export async function main(runner: Runner, selfPath: string = import.meta.path) {
+  if (selfPath !== PINNED_BUNDLE) {
+    const line = `refusing to start: not running from the pinned bundle (${selfPath}, expected ${PINNED_BUNDLE}). Run watcher/install.sh.`;
+    try { mkdirSync(STATE, { recursive: true }); appendFileSync(join(STATE, "log"), `${new Date().toISOString()} ${line}\n`); } catch {}
+    console.error(line);
+    process.exit(1);
+  }
   process.env.AWS_PROFILE ??= "snepling";
   mkdirSync(join(STATE, "run"), { recursive: true });
   const logPath = join(STATE, "log");
@@ -268,7 +296,7 @@ export async function main(runner: Runner) {
     const { dynamoDb } = await import("../src/server/db.ts");
     const db = dynamoDb("snepling-main", "il-central-1");
     let limits = DEFAULT_LIMITS;
-    try { limits = { ...DEFAULT_LIMITS, ...JSON.parse(readFileSync(join(STATE, "limits.json"), "utf8")) }; } catch {}
+    try { limits = mergeLimits(JSON.parse(readFileSync(join(STATE, "limits.json"), "utf8"))); } catch {}
     const pidPath = join(STATE, "run.pid");
     const deps: TickDeps = {
       now: () => new Date(), runner, limits, log,
@@ -289,5 +317,6 @@ export async function main(runner: Runner) {
 
 if (import.meta.main) {
   const { runClaude } = await import("./run-claude.ts");
+  if (process.argv.includes("--selftest")) { console.log("OK"); process.exit(0); } // modules loaded, no AWS
   await main(runClaude);
 }

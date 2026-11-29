@@ -1,3 +1,20 @@
+## Install and update (pinned bundle)
+Cron never runs code from the owner checkout: the agent may change `src/`, and the watcher imports `src/server/*`, `src/lib/*`, `src/data/*`, so after a `git pull`
+agent-made code would otherwise run unsandboxed with AWS and SSH access. Instead `watcher/install.sh` builds a bundle into `~/.local/share/change-watch/`
+(`watch.js`, `chat-cli.js`, plus copies of `agent-settings.json`, `srt-settings.json`, `agent-prompt.md`). All runtime paths come from there.
+- First install and after every deliberate change to `watcher/` (and to what it imports), reviewed by the owner: `watcher/install.sh`, then check the printed crontab line is installed (`crontab -e`; the script never edits it):
+  `*/5 * * * * PATH=/home/ubuntu/.local/bin:/usr/local/bin:/usr/bin:/bin /home/ubuntu/tools/bun/node_modules/.bin/bun /home/ubuntu/.local/share/change-watch/watch.js >> /home/ubuntu/.local/state/change-watch/cron.log 2>&1`
+- Idempotent. It ends with `watch.js --selftest` (loads all modules, prints OK, no AWS). `watch.js` refuses to start (log line + exit 1) when it is not the pinned file.
+- The agent's chat command is `bun ~/.local/share/change-watch/chat-cli.js ...`; the agent never needs `~/work/snepling`.
+
+## Operating notes
+- Pull before `infra/deploy.sh`: the change chat pushes to origin/main. The script fetches and refuses ("behind origin/main: pull first") when HEAD does not contain origin/main.
+- Dependency changes (package.json / lockfile) need a warm `~/.bun` cache: the sandboxed install has no network. After adding a dependency, run `bun install` in the owner checkout, then the watcher's installs work offline.
+- Partial failure (code pushed, deploy failed): the request is `failed` with the pushed `commit` stored and the card says part of the change may be live. Recover by hand from the owner checkout:
+  `git pull`, then `infra/deploy.sh` (it syncs assets, then applies terraform). To take the change back instead: `git revert <commit>`, push, `infra/deploy.sh`.
+- Disk: the watcher keeps two full checkouts with their own `node_modules` (`~/work/snepling-agent`, `~/work/snepling-deploy`, about 0.5-1 GB each, copyfile installs) plus the 1.3 MB bundle. The machine has 29 GB: check `df -h` if it gets tight.
+- Ship order: push, then S3 sync (no `--delete`), then terraform apply, so the new Lambda never points at assets that are not uploaded yet.
+
 ## Sandbox
 
 Verified 2026-11-29 on Ubuntu 24.04, Claude Code 2.1.332. Needs `bubblewrap`, `socat`, `ripgrep` (apt), `@anthropic-ai/sandbox-runtime@0.0.83`
@@ -10,7 +27,7 @@ unreadable `~/.ssh` / `~/.aws`. The `Bash(git push *)`, `Bash(aws *)` etc. deny 
 Agent launch (watcher), in `~/work/snepling-agent`:
 ```sh
 env -u AWS_PROFILE TMPDIR=~/.local/state/change-watch/run/tmp CLAUDE_CODE_TMPDIR=~/.local/state/change-watch/run/tmp claude -p --model sonnet --setting-sources "" --strict-mcp-config --tools Bash,Read,Edit,Write \
-  --settings ~/work/snepling/watcher/agent-settings.json --max-turns N "<prompt>" < /dev/null
+  --settings ~/.local/share/change-watch/agent-settings.json --max-turns N "<prompt>" < /dev/null
 ```
 - `--setting-sources ""` + `--strict-mcp-config`: no user/project settings, no user plugins, no MCP servers (verified: init event lists no mcp servers,
   only builtin plugins, no hook events; without the flags the same agent loads playwright, context7, Gmail, Docs MCP and 4 user plugins).
@@ -24,7 +41,7 @@ Settings (`agent-settings.json`):
 - Sandbox: writes only in the clone and run dir, with `.git/` and `infra/` read-only. This does NOT make the clone trustworthy: git-ignored
   paths in the clone (`node_modules/`, `.output/`, `.env*`, `.vite-temp` ...) are agent-writable, so the watcher must never run install, build or
   deploy from the clone. Task 7 deploys from a separate, clean checkout of the pushed commit.
-  `denyRead: ["~/", "/tmp"]` with `allowRead` for the clone, `~/work/snepling/watcher`, run dir, `~/tools/bun`, `~/.bun`, `~/.npm`
+  `denyRead: ["~/", "/tmp"]` with `allowRead` for the clone, `~/.local/share/change-watch` (pinned dir), run dir, `~/tools/bun`, `~/.bun`, `~/.npm`
   (nothing under `~/.cache` is needed by bun, tsc, vite or build).
 - Private temp dir: launch with `TMPDIR=~/.local/state/change-watch/run/tmp CLAUDE_CODE_TMPDIR=<same>` (create it first). /tmp is unreadable, and the
   sandboxed shell then sees a private `/tmp` containing only `claude`; `$TMPDIR` is `<run>/tmp/claude-1000`. Under srt, `TMPDIR` is `/tmp/claude` (private, srt's own).
@@ -39,10 +56,10 @@ curl to example.com 403; IMDS unreachable; `bun test` 54 pass; `git status` and 
 and with `SRT_DEBUG=1` stderr shows `Wrapped command with bwrap (network, filesystem, seccomp(unix-block) restrictions)` and no "unix socket blocking disabled" warning
 (the line goes to stderr, not `--debug-file`). Escape probes (systemd-run, busctl) were verified with srt (below).
 
-Checks without claude: `srt -s ~/work/snepling/watcher/srt-settings.json -c '<cmd>'` (config: same filesystem rules, no network).
+Checks without claude: `srt -s ~/.local/share/change-watch/srt-settings.json -c '<cmd>'` (config: same filesystem rules, no network).
 ```sh
 cd ~/work/snepling-agent
-PATH=~/tools/bun/node_modules/.bin:$PATH srt -s ~/work/snepling/watcher/srt-settings.json -c 'bun test && npx tsc --noEmit && bun run build'
+PATH=~/tools/bun/node_modules/.bin:$PATH srt -s ~/.local/share/change-watch/srt-settings.json -c 'bun test && npx tsc --noEmit && bun run build'
 ```
 Verified under srt: tsc, bun test (54 pass), build pass; `.git/x`, `infra/x`, `~/x` writes refused; `~/.ssh`, `~/work/snepling` hidden;
 `systemd-run --user --wait touch ~/escape-probe` and `busctl --user list` fail ("Operation not permitted", with XDG_RUNTIME_DIR and the bus address

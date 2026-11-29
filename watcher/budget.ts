@@ -43,7 +43,7 @@ const dtf = new Intl.DateTimeFormat("en-US", {
 function parts(d: Date) {
   const o: Record<string, string> = {};
   for (const p of dtf.formatToParts(d)) o[p.type] = p.value;
-  return { weekday: o.weekday, y: +o.year, m: +o.month, d: +o.day, h: +o.hour, min: +o.minute, s: +o.second };
+  return { weekday: o["weekday"], y: +o["year"]!, m: +o["month"]!, d: +o["day"]!, h: +o["hour"]!, min: +o["minute"]!, s: +o["second"]! };
 }
 
 /** UTC instant of the given Israel wall-clock time (day overflow allowed). */
@@ -119,12 +119,12 @@ export function parseProbe(json: string, probedAt: Date): Usage | null {
   if (typeof o.weekly_resets !== "string") return null;
   const m = /([A-Za-z]{3})[A-Za-z]*\.?\s*(\d{1,2})\s*(?:,|at)?\s*(\d{1,2})(?::(\d{2}))?\s*([ap])m/i.exec(o.weekly_resets);
   if (!m) return null;
-  const month = MONTHS.indexOf(m[1].toLowerCase()) + 1;
+  const month = MONTHS.indexOf(m[1]!.toLowerCase()) + 1;
   if (!month) return null;
-  const day = +m[2];
-  if (day < 1 || day > 31 || +m[3] < 1 || +m[3] > 12 || (m[4] && +m[4] > 59)) return null;
-  let hour = +m[3] % 12;
-  if (m[5].toLowerCase() === "p") hour += 12;
+  const day = +m[2]!;
+  if (day < 1 || day > 31 || +m[3]! < 1 || +m[3]! > 12 || (m[4] && +m[4] > 59)) return null;
+  let hour = +m[3]! % 12;
+  if (m[5]!.toLowerCase() === "p") hour += 12;
   const min = m[4] ? +m[4] : 0;
   const y0 = parts(now).y;
   let best: Date | null = null;

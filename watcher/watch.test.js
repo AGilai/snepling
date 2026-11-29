@@ -3,9 +3,9 @@ import { mkdtempSync, readFileSync, writeFileSync, appendFileSync, existsSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { memoryDb } from "../src/server/db.ts";
-import { postUserMessage, getChat } from "../src/server/change-chat.ts";
+import { postUserMessage, getChat, requestUndo } from "../src/server/change-chat.ts";
 import { DEFAULT_LIMITS } from "./budget.ts";
-import { PROBE_SKIPPED, tick, acquireLock, bootId, budgetText, FAILED_TEXT } from "./watch.ts";
+import { PROBE_SKIPPED, tick, acquireLock, bootId, budgetText, FAILED_TEXT, mergeLimits } from "./watch.ts";
 import { readSpool, relay } from "./spool.ts";
 
 const now = new Date("2026-12-07T12:00:00+02:00");
@@ -284,5 +284,38 @@ describe("chat-cli", () => {
       expect(run(sp, ...bad).exitCode).not.toBe(0);
     }
     expect(Bun.spawnSync([process.execPath, join(import.meta.dir, "chat-cli.ts"), "say", "x"], { env: { ...process.env, CHANGE_SPOOL: "" } }).exitCode).not.toBe(0);
+  });
+});
+
+describe("undo and limits", () => {
+  test("an undo skips the budget gate and the probe", async () => {
+    const db = memoryDb();
+    await db.put("CHANGE", "c1", { id: "c1", conversation_id: "x", kind: "change", text: "t", created_by: "u", status: "done", attempts: 0, created_at: now.toISOString() });
+    await requestUndo(db, { userId: "u", now });
+    const refreshes = [];
+    const { deps, calls } = mk({ usage: (o) => { refreshes.push(o.refresh); return blockedUsage(); } });
+    await tick(db, deps);
+    expect(calls.length).toBe(1);
+    expect(refreshes.every((r) => r === false)).toBe(true);
+    expect((await msgs(db)).some((m) => m.kind === "budget")).toBe(false);
+  });
+  test("limits.json deep-merges lines", () => {
+    const l = mergeLimits({ sessionMax: 50, lines: { mon: 5 } });
+    expect(l.sessionMax).toBe(50);
+    expect(l.lines.mon).toBe(5);
+    expect(l.lines.tue).toBe(DEFAULT_LIMITS.lines.tue);
+    expect(mergeLimits(null)).toEqual(DEFAULT_LIMITS);
+  });
+  test("the watcher refuses to run from anywhere but the pinned bundle", () => {
+    const home = mkdtempSync(join(tmpdir(), "home-"));
+    const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "watch.ts")], { env: { ...process.env, HOME: home } });
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr.toString()).toContain("pinned bundle");
+    expect(readFileSync(join(home, ".local/state/change-watch/log"), "utf8")).toContain("refusing to start");
+  });
+  test("--selftest loads every module and prints OK", () => {
+    const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "watch.ts"), "--selftest"]);
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout.toString().trim()).toBe("OK");
   });
 });

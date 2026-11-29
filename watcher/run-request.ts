@@ -2,7 +2,6 @@
 import { spawn } from "node:child_process";
 import { closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { Db } from "../src/server/db.ts";
 import {
   postAgentMessage, repliesFor, updateRequest,
@@ -13,7 +12,7 @@ import { addContactMessage } from "../src/server/repos.ts";
 import { readSpool, relay } from "./spool.ts";
 import { acquireLock, writeRunPid, type Runner } from "./watch.ts";
 import {
-  CHANGELOG, INSTALL_ARGS, ShipError, assertNoHardlinks, allowedPath, carryChanges, changedFiles, checkAllowed, defaultPaths, deployCommit,
+  CHANGELOG, INSTALL_ARGS, ShipError, assertNoHardlinks, allowedPath, carryChanges, changedFiles, checkAllowed, PINNED_DIR, defaultPaths, deployCommit,
   planOnlyLambdaCode, prepareDeploy, resetBoth, resetCheckout, revertInDeploy, rmrf, runChecks, srtMust,
   toolEnv, type Exec, type ExecOpts, type ExecResult, type Paths, type ShipDeps,
 } from "./ship.ts";
@@ -55,7 +54,7 @@ export type SpawnAgent = (argv: string[], o: { cwd: string; env: Record<string, 
 
 export type RunDeps = ShipDeps & {
   spawnAgent: SpawnAgent;
-  /** Dir of the watcher's own files (agent-prompt.md etc.). */
+  /** Dir of the pinned watcher files (agent-prompt.md etc.), `~/.local/share/change-watch`. */
   watcherDir: string;
   relayEveryMs?: number;
   agentTimeoutMs?: number;
@@ -144,6 +143,14 @@ function readDataChanges(p: Paths): DataChange[] {
   return v.changes;
 }
 
+/** The undo snapshots live on the request row (DynamoDB item limit 400 KB): refuse content changes whose "before" images would not fit. */
+export const MAX_SNAPSHOT_BYTES = 300_000;
+export async function snapshotBytes(db: Db, changes: DataChange[]): Promise<number> {
+  let n = 0;
+  for (const c of changes) n += JSON.stringify({ type: c.type, id: c.id, before: (await db.get(c.type, c.id)) ?? null }).length;
+  return n;
+}
+
 // ---- the runner ----
 
 export function makeRunner(d: RunDeps): Runner {
@@ -210,9 +217,10 @@ export function makeRunner(d: RunDeps): Runner {
     const drain = async () => {
       const r = readSpool(spool, next);
       next = r.nextByte;
-      if (r.lines.length) await relay(ctx.db, req.id, r.lines, ctx.now);
+      if (r.lines.length) { await relay(ctx.db, req.id, r.lines, ctx.now); if (r.lines.some((l) => l.op === "ask")) askRelayed = true; }
     };
     let exitCode: number | null = null;
+    let askRelayed = false;
     try {
       let done = false;
       const exit = agent.exited.then((x) => { done = true; exitCode = x.code; });
@@ -230,6 +238,8 @@ export function makeRunner(d: RunDeps): Runner {
     // 3. after exit
     const cur = (await ctx.db.get("CHANGE", req.id)) as ChangeRequest;
     if (cur.status === "waiting_reply") return "waiting_reply";
+    // He answered between the agent's question and its exit: the request is already queued again for the continuation.
+    if (askRelayed && cur.status === "queued") return "waiting_reply";
     if (timedOut) throw new ShipError("הסוכן לא סיים תוך 20 דקות");
     if (exitCode !== 0) throw new ShipError(`הסוכן נעצר (exit ${exitCode})`);
 
@@ -237,6 +247,7 @@ export function makeRunner(d: RunDeps): Runner {
     checkAllowed(ch.all);
     const data = readDataChanges(p);
     if (!ch.all.length && !data.length) throw new ShipError(NO_CHANGE);
+    if (data.length && (await snapshotBytes(ctx.db, data)) > MAX_SNAPSHOT_BYTES) throw new ShipError("השינוי גדול מדי, נסה לפצל אותו");
 
     // 4. code: carry into the clean deploy checkout, check in the sandbox, ship
     let sha: string | undefined;
@@ -320,10 +331,8 @@ export const realSpawnAgent: SpawnAgent = (argv, o) => {
   return { pid: child.pid ?? 0, exited, kill: () => { try { process.kill(-child.pid!, "SIGKILL"); } catch {} } };
 };
 
-const watcherDir = dirname(fileURLToPath(import.meta.url));
-
 export function prodDeps(): RunDeps {
-  return { exec: realExec, spawnAgent: realSpawnAgent, paths: defaultPaths(watcherDir), watcherDir };
+  return { exec: realExec, spawnAgent: realSpawnAgent, paths: defaultPaths(PINNED_DIR), watcherDir: PINNED_DIR };
 }
 
 export const runRequest: Runner = (req, ctx) => makeRunner(prodDeps())(req, ctx);

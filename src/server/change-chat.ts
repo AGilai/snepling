@@ -148,7 +148,9 @@ export async function nextQueued(db: Db): Promise<ChangeRequest | null> {
   return all.find((r) => r.status === "queued") ?? null;
 }
 
-export async function updateRequest(db: Db, id: string, patch: Partial<Omit<ChangeRequest, "id">>): Promise<ChangeRequest> {
+/** Fields may be set to `undefined` to clear them. */
+export type RequestPatch = { [K in keyof Omit<ChangeRequest, "id">]?: Omit<ChangeRequest, "id">[K] | undefined };
+export async function updateRequest(db: Db, id: string, patch: RequestPatch): Promise<ChangeRequest> {
   const cur = (await db.get("CHANGE", id)) as ChangeRequest | null;
   if (!cur) throw new Error(`Request not found: ${id}`);
   const next = { ...cur, ...patch, id } as ChangeRequest;

@@ -204,6 +204,36 @@ describe("runRequest (change)", () => {
     expect((await contact(db)).length).toBe(0);
   });
 
+  test("answered between the question and the agent's exit: stays queued for the continuation, not a failure", async () => {
+    const s = setup({ agent: ({ paths }) => { spoolWrite(paths, { op: "ask", text: "איזה כפתור?" }); } });
+    const db = memoryDb();
+    const realPut = db.put.bind(db);
+    db.put = async (t, id, item, ...r) => {
+      const out = await realPut(t, id, item, ...r);
+      if (t === "CHANGE" && item.status === "waiting_reply") await realPut(t, id, { ...item, status: "queued" }); // his reply requeues it
+      return out;
+    };
+    const req = await mkReq(db);
+    expect(await s.runner(req, ctxFor(db, s.paths))).toBe("waiting_reply");
+    expect((await db.get("CHANGE", req.id)).status).toBe("queued");
+    expect((await messages(db)).some((m) => m.kind === "failed")).toBe(false);
+    expect((await contact(db)).length).toBe(0);
+  });
+
+  test("content change whose snapshots exceed 300 KB fails before anything is written", async () => {
+    const big = { key: "home", content: { t: "x".repeat(400_000) }, updated_by: "u", updated_at: now.toISOString() };
+    const s = setup({ agent: ({ paths }) => {
+      writeFileSync(join(paths.run, "data-changes.json"), JSON.stringify([{ type: "CONTENT", id: "home", item: { key: "home", content: { t: "new" } } }]));
+    } });
+    const db = memoryDb();
+    await db.put("CONTENT", "home", big);
+    const req = await mkReq(db);
+    expect(await s.runner(req, ctxFor(db, s.paths))).toBe("failed");
+    expect((await db.get("CHANGE", req.id)).error).toContain("גדול מדי");
+    expect((await db.get("CONTENT", "home")).content.t.length).toBe(400_000);
+    expect((await db.get("CHANGE", req.id)).snapshots).toBeUndefined();
+  });
+
   test("resumed request: --resume and the answer is in the prompt", async () => {
     const s = setup({ agent: ({ paths }) => { spoolWrite(paths, { op: "ask", text: "איזה כפתור?" }); } });
     const db = memoryDb();
@@ -269,7 +299,7 @@ describe("runRequest (change)", () => {
     const init = idx((l) => l.includes("terraform") && l.includes(" init ")), plan = idx((l) => l.includes("terraform") && l.includes(" plan ")), show = idx((l) => l.includes("terraform") && l.includes(" show ")), apl = idx((l) => l.includes("terraform") && l.includes(" apply ")), sync = idx((l) => l.startsWith("aws s3 sync"));
     expect(test).toBeGreaterThan(-1);
     expect(lines[sync]).toContain("--no-follow-symlinks");
-    expect([test, tsc, build, init, plan, show, commit, push, apl, sync].every((v, i, a) => i === 0 || v > a[i - 1])).toBe(true);
+    expect([test, tsc, build, init, plan, show, commit, push, sync, apl].every((v, i, a) => i === 0 || v > a[i - 1])).toBe(true);
     expect(s.calls[commit].argv.join(" ")).toContain("user.name=Snepling change bot");
     expect(s.calls[commit].argv.join(" ")).toContain(`Change chat: הוספתי קובץ (${req.id})`);
     expect(s.calls[sync].env.AWS_PROFILE).toBe("snepling");

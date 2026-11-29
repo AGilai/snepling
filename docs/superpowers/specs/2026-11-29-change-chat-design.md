@@ -96,7 +96,7 @@ current conversation's messages by filtering in memory is fine; keep ids time-so
   offline/failed/budget cards. Free text is the only input; the greeting carries two grey example hints (no chips).
 - While a request is `queued`/`working`, the chat polls `getChangeChat` every 10 s; otherwise every 60 s while open.
 
-### 5.3 Watcher (`watcher/` in the repo, run by cron from the owner checkout `~/work/snepling`; the agent may not edit it)
+### 5.3 Watcher (`watcher/` in the repo, built by `watcher/install.sh` into `~/.local/share/change-watch` and run by cron from there; the agent may not edit it)
 
 - Cron `*/5 * * * *` starts `change-watch` under `flock -n` (a second copy exits).
 - Each check: write heartbeat; read the CHANGE items. Nothing `queued` and no reply waiting → exit.
