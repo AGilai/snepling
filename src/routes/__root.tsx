@@ -13,6 +13,7 @@ import appCss from "../styles.css?url";
 import iconSvg from "@/assets/icon.svg?url";
 import favicon32 from "@/assets/favicon-32.png?url";
 import appleTouchIcon from "@/assets/apple-touch-icon.png?url";
+import { ChangeChatButton } from "@/components/ChangeChatButton";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 
 function NotFoundComponent() {
@@ -126,6 +127,7 @@ function RootComponent() {
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <Outlet />
+      <ChangeChatButton />
     </QueryClientProvider>
   );
 }

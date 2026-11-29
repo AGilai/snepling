@@ -18,6 +18,7 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as ShopRouteImport } from './routes/shop'
 import { Route as AuthenticatedAdminRouteImport } from './routes/_authenticated.admin'
+import { Route as AuthenticatedChangesRouteImport } from './routes/_authenticated.changes'
 import { Route as SpotsIdRouteImport } from './routes/spots.$id'
 import { Route as AuthenticatedAdminIndexRouteImport } from './routes/_authenticated.admin.index'
 import { Route as AuthenticatedAdminCommentsRouteImport } from './routes/_authenticated.admin.comments'
@@ -72,6 +73,11 @@ const ShopRoute = ShopRouteImport.update({
 const AuthenticatedAdminRoute = AuthenticatedAdminRouteImport.update({
   id: '/admin',
   path: '/admin',
+  getParentRoute: () => AuthenticatedRoute,
+} as any)
+const AuthenticatedChangesRoute = AuthenticatedChangesRouteImport.update({
+  id: '/changes',
+  path: '/changes',
   getParentRoute: () => AuthenticatedRoute,
 } as any)
 const SpotsIdRoute = SpotsIdRouteImport.update({
@@ -148,6 +154,7 @@ export interface FileRoutesByFullPath {
   '/profile': typeof ProfileRoute
   '/shop': typeof ShopRoute
   '/admin': typeof AuthenticatedAdminRouteWithChildren
+  '/changes': typeof AuthenticatedChangesRoute
   '/spots/$id': typeof SpotsIdRoute
   '/admin/comments': typeof AuthenticatedAdminCommentsRoute
   '/admin/content': typeof AuthenticatedAdminContentRoute
@@ -168,6 +175,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/profile': typeof ProfileRoute
   '/shop': typeof ShopRoute
+  '/changes': typeof AuthenticatedChangesRoute
   '/spots/$id': typeof SpotsIdRoute
   '/admin/comments': typeof AuthenticatedAdminCommentsRoute
   '/admin/content': typeof AuthenticatedAdminContentRoute
@@ -191,6 +199,7 @@ export interface FileRoutesById {
   '/profile': typeof ProfileRoute
   '/shop': typeof ShopRoute
   '/_authenticated/admin': typeof AuthenticatedAdminRouteWithChildren
+  '/_authenticated/changes': typeof AuthenticatedChangesRoute
   '/spots/$id': typeof SpotsIdRoute
   '/_authenticated/admin/comments': typeof AuthenticatedAdminCommentsRoute
   '/_authenticated/admin/content': typeof AuthenticatedAdminContentRoute
@@ -214,6 +223,7 @@ export interface FileRouteTypes {
     | '/profile'
     | '/shop'
     | '/admin'
+    | '/changes'
     | '/spots/$id'
     | '/admin/comments'
     | '/admin/content'
@@ -234,6 +244,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/profile'
     | '/shop'
+    | '/changes'
     | '/spots/$id'
     | '/admin/comments'
     | '/admin/content'
@@ -256,6 +267,7 @@ export interface FileRouteTypes {
     | '/profile'
     | '/shop'
     | '/_authenticated/admin'
+    | '/_authenticated/changes'
     | '/spots/$id'
     | '/_authenticated/admin/comments'
     | '/_authenticated/admin/content'
@@ -344,6 +356,13 @@ declare module '@tanstack/react-router' {
       path: '/admin'
       fullPath: '/admin'
       preLoaderRoute: typeof AuthenticatedAdminRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
+    '/_authenticated/changes': {
+      id: '/_authenticated/changes'
+      path: '/changes'
+      fullPath: '/changes'
+      preLoaderRoute: typeof AuthenticatedChangesRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
     '/spots/$id': {
@@ -457,10 +476,12 @@ const AuthenticatedAdminRouteWithChildren =
 
 interface AuthenticatedRouteChildren {
   AuthenticatedAdminRoute: typeof AuthenticatedAdminRouteWithChildren
+  AuthenticatedChangesRoute: typeof AuthenticatedChangesRoute
 }
 
 const AuthenticatedRouteChildren: AuthenticatedRouteChildren = {
   AuthenticatedAdminRoute: AuthenticatedAdminRouteWithChildren,
+  AuthenticatedChangesRoute: AuthenticatedChangesRoute,
 }
 
 const AuthenticatedRouteWithChildren = AuthenticatedRoute._addFileChildren(
