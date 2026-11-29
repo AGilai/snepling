@@ -137,6 +137,8 @@ function ChatView() {
 
   const messages = chat?.messages ?? [];
   const lastMsg = messages.at(-1);
+  const undoVisible = !!chat?.undoableRequestId && messages.some((m) => m.kind === "done" && m.request_id === chat.undoableRequestId);
+  const showUndoLink = !!chat?.undoableRequestId && !undoVisible && !undoing;
 
   return (
     <div className="flex h-[100dvh] flex-col bg-background">
@@ -150,6 +152,11 @@ function ChatView() {
         </div>
         <button type="button" onClick={() => void newConversation()} className="min-h-9 whitespace-nowrap rounded-full border border-secondary-foreground/45 px-3 text-xs hover:bg-secondary-foreground/10">שיחה חדשה</button>
       </header>
+      {showUndoLink && (
+        <div className="flex-none border-b border-border bg-card px-3 py-1.5 text-center">
+          <button type="button" onClick={() => setConfirmUndo(true)} className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground">בטל את השינוי האחרון</button>
+        </div>
+      )}
 
       <div className="flex flex-1 flex-col gap-2.5 overflow-y-auto px-3 py-3">
         <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-end gap-2.5">
@@ -226,7 +233,7 @@ function Bubble({ m, showChips, onChip, canUndo, onUndo }: { m: ChatMessage; sho
       </div>
     );
   }
-  if (m.kind === "ack" || m.author === "system" && m.kind === "text") {
+  if (m.author === "system") {
     return <div className="self-center text-center text-xs text-muted-foreground">{m.text}</div>;
   }
   if (m.kind === "done") {
@@ -240,7 +247,7 @@ function Bubble({ m, showChips, onChip, canUndo, onUndo }: { m: ChatMessage; sho
       </div>
     );
   }
-  if (m.kind === "failed") return <Card tone="bad"><b>לא הצלחתי הפעם.</b> <span className="whitespace-pre-line">{m.text}</span></Card>;
+  if (m.kind === "failed") return <Card tone="bad"><span className="whitespace-pre-line">{m.text}</span></Card>;
   if (m.kind === "budget") return <Card tone="warn">{m.text}</Card>;
   if (m.kind === "offline") return <Card tone="warn">{m.text}</Card>;
   return (

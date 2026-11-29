@@ -15,14 +15,17 @@ export function ChangeChatButton() {
   useEffect(() => {
     if (!isAdmin) return;
     let cancelled = false;
-    getChangeChat({ data: undefined })
-      .then((r) => {
-        if (cancelled) return;
-        const last = r.heartbeat ? Date.parse(r.heartbeat.last_check_at) : NaN;
-        setOnline(Number.isFinite(last) && Date.parse(r.now) - last < SERVER_OFF_MS);
-      })
-      .catch(() => { if (!cancelled) setOnline(false); });
-    return () => { cancelled = true; };
+    const check = () =>
+      getChangeChat({ data: undefined })
+        .then((r) => {
+          if (cancelled) return;
+          const last = r.heartbeat ? Date.parse(r.heartbeat.last_check_at) : NaN;
+          setOnline(Number.isFinite(last) && Date.parse(r.now) - last < SERVER_OFF_MS);
+        })
+        .catch(() => { if (!cancelled) setOnline(false); });
+    void check();
+    const t = setInterval(() => void check(), 60_000);
+    return () => { cancelled = true; clearInterval(t); };
   }, [isAdmin]);
 
   if (!isAdmin || path === "/changes" || path.startsWith("/changes/")) return null;
