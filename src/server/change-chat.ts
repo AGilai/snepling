@@ -107,10 +107,15 @@ async function latestQuestioned(db: Db, candidates: ChangeRequest[]): Promise<Ch
   return [...candidates].sort((x, y) => (stamp(x) < stamp(y) ? -1 : stamp(x) > stamp(y) ? 1 : 0)).at(-1) ?? null;
 }
 
-export async function requestUndo(db: Db, { userId, now }: { userId: string; now: Date }): Promise<ChangeRequest> {
+/** The change an undo would revert: the newest done change that no live (non-failed) undo already covers. */
+export async function undoTarget(db: Db): Promise<ChangeRequest | null> {
   const all = await allRequests(db);
   const taken = new Set(all.filter((r) => r.kind === "undo" && r.undo_of && r.status !== "failed").map((r) => r.undo_of));
-  const target = all.filter((r) => r.kind === "change" && r.status === "done" && !taken.has(r.id)).at(-1);
+  return all.filter((r) => r.kind === "change" && r.status === "done" && !taken.has(r.id)).at(-1) ?? null;
+}
+
+export async function requestUndo(db: Db, { userId, now }: { userId: string; now: Date }): Promise<ChangeRequest> {
+  const target = await undoTarget(db);
   if (!target) throw new Error(NOTHING_TO_UNDO);
   const request: ChangeRequest = {
     id: newId(now), conversation_id: await currentConversationId(db, now), kind: "undo", text: "ביטול שינוי",

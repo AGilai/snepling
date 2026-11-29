@@ -2,9 +2,8 @@ import { useEffect, useState } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { Bot } from "lucide-react";
 import { useSession } from "@/lib/client-auth";
+import { SERVER_OFF_MS } from "@/lib/change-chat-ui";
 import { getChangeChat } from "@/lib/change-chat.functions";
-
-export const SERVER_OFF_MS = 6 * 60 * 1000;
 
 /** Floating "request a change" button for admins. Green dot = the watcher checked in within 6 minutes, amber = it's off. */
 export function ChangeChatButton() {

@@ -8,7 +8,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useSession } from "@/lib/client-auth";
 import { getChangeChat, sendChangeMessage, startNewConversation, undoLastChange } from "@/lib/change-chat.functions";
-import { SERVER_OFF_MS } from "@/components/ChangeChatButton";
+import { SERVER_OFF_MS } from "@/lib/change-chat-ui";
 import type { ChatMessage } from "@/server/change-chat";
 
 export const Route = createFileRoute("/_authenticated/changes")({
@@ -29,11 +29,10 @@ const hhmm = (iso: string) => new Date(iso).toLocaleTimeString("he-IL", { hour: 
 const mmss = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
 
 function nextOpenText(iso?: string | null): string {
-  if (!iso) return "בעוד כמה שעות";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "בעוד כמה שעות";
+  const d = iso ? new Date(iso) : null;
+  if (!d || Number.isNaN(d.getTime())) return "בעוד כמה שעות";
   const day = d.toLocaleDateString("he-IL", { weekday: "long", timeZone: "Asia/Jerusalem" });
-  return `${day} ${hhmm(iso)}`;
+  return `ב־${day} ${hhmm(iso!)}`;
 }
 
 function ChangesPage() {
@@ -57,6 +56,10 @@ function ChatView() {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [confirmUndo, setConfirmUndo] = useState(false);
+  const [undoing, setUndoing] = useState(false);
+  const busyRef = useRef(false);
+  const undoingRef = useRef(false);
+  const taRef = useRef<HTMLTextAreaElement>(null);
   const [tick, setTick] = useState(0);
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -83,6 +86,12 @@ function ChatView() {
     const t = setInterval(() => setTick((n) => n + 1), 1000);
     return () => clearInterval(t);
   }, [status]);
+  useEffect(() => {
+    const el = taRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+  }, [text]);
   const count = chat?.messages.length ?? 0;
   useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [count, status]);
 
@@ -91,34 +100,42 @@ function ChatView() {
   const last = chat?.heartbeat ? Date.parse(chat.heartbeat.last_check_at) : NaN;
   const serverOff = !!chat && !(Number.isFinite(last) && nowMs - last < SERVER_OFF_MS);
   const budget = chat?.heartbeat?.budget;
-  const budgetBlocked = !!chat && !serverOff && budget?.ok === false && status === "queued";
+  const budgetNoticed = !!chat?.messages.some((m) => m.kind === "budget" && m.request_id === chat.active?.id);
+  const budgetBlocked = !!chat && !serverOff && budget?.ok === false && status === "queued" && !budgetNoticed;
 
   async function send(value: string) {
     const v = value.trim();
-    if (!v || sending) return;
+    if (!v || busyRef.current) return;
+    busyRef.current = true;
     setSending(true);
     try { await sendChangeMessage({ data: { text: v } }); setText(""); await load(); }
     catch (e) { setError(e instanceof Error ? e.message : "השליחה נכשלה."); }
-    finally { setSending(false); }
+    finally { busyRef.current = false; setSending(false); }
   }
 
   async function newConversation() {
+    if (busyRef.current) return;
+    busyRef.current = true;
     try { await startNewConversation(); await load(); } catch (e) { setError(e instanceof Error ? e.message : "הפעולה נכשלה."); }
+    finally { busyRef.current = false; }
   }
 
   async function undo() {
     setConfirmUndo(false);
-    try { await undoLastChange(); await load(); } catch (e) { setError(e instanceof Error ? e.message : "הביטול נכשל."); }
+    if (undoingRef.current) return;
+    undoingRef.current = true;
+    setUndoing(true);
+    try { await undoLastChange(); await load(); }
+    catch (e) { undoingRef.current = false; setUndoing(false); setError(e instanceof Error ? e.message : "הביטול נכשל."); }
   }
 
-  const headline = serverOff ? "השרת כבוי"
+  const headline = !chat ? "טוען…" : serverOff ? "השרת כבוי"
     : status === "working" ? "עובד על בקשה"
     : status === "waiting_reply" ? "מחכה לתשובה שלך"
     : status === "queued" ? "הבקשה בתור"
     : "מחובר · עונה תוך חצי דקה";
 
   const messages = chat?.messages ?? [];
-  const lastDoneIdx = messages.map((m) => m.kind).lastIndexOf("done");
   const lastMsg = messages.at(-1);
 
   return (
@@ -128,7 +145,7 @@ function ChatView() {
         <div className="min-w-0 flex-1">
           <b className="block text-[15px]">הבוט של האתר</b>
           <span className="flex items-center gap-1.5 text-xs opacity-90">
-            <i className={`inline-block h-2 w-2 rounded-full ${serverOff ? "bg-amber-400" : "bg-emerald-300"}`} />{headline}
+            <i className={`inline-block h-2 w-2 rounded-full ${!chat ? "bg-secondary-foreground/40" : serverOff ? "bg-amber-400" : "bg-emerald-300"}`} />{headline}
           </span>
         </div>
         <button type="button" onClick={() => void newConversation()} className="min-h-9 whitespace-nowrap rounded-full border border-secondary-foreground/45 px-3 text-xs hover:bg-secondary-foreground/10">שיחה חדשה</button>
@@ -136,36 +153,37 @@ function ChatView() {
 
       <div className="flex flex-1 flex-col gap-2.5 overflow-y-auto px-3 py-3">
         <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-end gap-2.5">
-          {error && <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-900">{error}</div>}
+          <span className="self-center rounded-full bg-muted px-2.5 py-0.5 text-[11.5px] text-muted-foreground">היום</span>
           {serverOff && <Card tone="warn">השרת של הבוט כבוי עכשיו. אפשר לשלוח בקשה, והיא תחכה ותתחיל כשהוא יעלה.</Card>}
           {chat && messages.length === 0 && (
-            <div className="max-w-[84%] self-end rounded-2xl rounded-ss-md border border-border bg-card px-3 py-2.5 text-sm leading-relaxed">
+            <div className="max-w-[84%] self-end rounded-2xl rounded-se-md border border-border bg-card px-3 py-2.5 text-sm leading-relaxed">
               היי! תכתוב במילים שלך מה לשנות באתר, ואני אבנה ואעלה את זה.
               <br /><span className="text-[13px] text-muted-foreground">למשל: "הסימנים במפה קטנים מדי", "תוסיף עמוד של ציוד מומלץ"</span>
             </div>
           )}
-          {messages.map((m, i) => (
+          {messages.map((m) => (
             <Bubble key={m.id} m={m}
               showChips={m === lastMsg && m.kind === "question" && status === "waiting_reply"}
               onChip={(c) => void send(c)}
-              canUndo={i === lastDoneIdx && !!m.request_id && m.request_id === chat?.undoableRequestId}
+              canUndo={m.kind === "done" && !!m.request_id && m.request_id === chat?.undoableRequestId && !undoing}
               onUndo={() => setConfirmUndo(true)} />
           ))}
           {chat?.active?.status === "queued" && !serverOff && !budgetBlocked && <Card tone="plain">הבקשה בתור, אתחיל בה בעוד רגע.</Card>}
-          {budgetBlocked && <Card tone="warn">{`נגמר לי התקציב להיום. אפשר לשלוח, ואתחיל ב־${nextOpenText(budget?.next_open_at)}`}</Card>}
+          {budgetBlocked && <Card tone="warn">{`נגמר לי התקציב להיום. אפשר לשלוח, ואתחיל ${nextOpenText(budget?.next_open_at)}`}</Card>}
           {chat?.active?.status === "working" && <Progress chat={chat} nowMs={nowMs} />}
           <div ref={endRef} />
         </div>
       </div>
 
       <form className="flex-none border-t border-border bg-card px-2.5 pb-3.5 pt-2.5" onSubmit={(e) => { e.preventDefault(); void send(text); }}>
+        {error && <div role="alert" className="mx-auto mb-2 max-w-2xl rounded-2xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900">{error}</div>}
         <div className="mx-auto flex max-w-2xl items-end gap-2">
           <textarea
-            value={text} onChange={(e) => setText(e.target.value)} rows={1} maxLength={2000}
+            ref={taRef} value={text} onChange={(e) => setText(e.target.value)} rows={1} maxLength={2000}
             onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(text); } }}
             placeholder={status === "working" ? "אפשר לכתוב עוד בזמן שאני עובד" : status === "waiting_reply" ? "תשובה…" : "מה לשנות?"}
             aria-label="הודעה לבוט"
-            className="max-h-32 min-h-10 min-w-0 flex-1 resize-none rounded-[20px] border border-border bg-background px-3.5 py-2 text-sm outline-none focus:border-primary"
+            className="max-h-[120px] min-h-10 min-w-0 flex-1 resize-none rounded-[20px] border border-border bg-background px-3.5 py-2 text-sm outline-none focus:border-primary"
           />
           <button type="submit" disabled={!text.trim() || sending} aria-label="שליחה"
             className="grid h-10 w-10 flex-none place-items-center rounded-full bg-primary text-primary-foreground disabled:bg-muted disabled:text-muted-foreground">

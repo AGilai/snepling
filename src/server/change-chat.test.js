@@ -59,6 +59,19 @@ describe("requestUndo", () => {
   });
 });
 
+describe("undoTarget", () => {
+  it("is null with nothing done, then the newest done change, skipping ones already undone", async () => {
+    expect(await c.undoTarget(db)).toBeNull();
+    const a = (await c.postUserMessage(db, { text: "a", userId: "u1", now: T0 })).request;
+    await c.updateRequest(db, a.id, { status: "done" });
+    expect((await c.undoTarget(db))?.id).toBe(a.id);
+    const u = await c.requestUndo(db, { userId: "u1", now: T1 });
+    expect(await c.undoTarget(db)).toBeNull();
+    await c.updateRequest(db, u.id, { status: "failed" });
+    expect((await c.undoTarget(db))?.id).toBe(a.id);
+  });
+});
+
 describe("agent side", () => {
   it("posts agent messages and heartbeat; active ignores finished requests", async () => {
     const a = (await c.postUserMessage(db, { text: "a", userId: "u1", now: T0 })).request;
