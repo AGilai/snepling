@@ -9,7 +9,7 @@ unreadable `~/.ssh` / `~/.aws`. The `Bash(git push *)`, `Bash(aws *)` etc. deny 
 
 Agent launch (watcher), in `~/work/snepling-agent`:
 ```sh
-env -u AWS_PROFILE claude -p --model sonnet --setting-sources "" --strict-mcp-config --tools Bash,Read,Edit,Write \
+env -u AWS_PROFILE TMPDIR=~/.local/state/change-watch/run/tmp CLAUDE_CODE_TMPDIR=~/.local/state/change-watch/run/tmp claude -p --model sonnet --setting-sources "" --strict-mcp-config --tools Bash,Read,Edit,Write \
   --settings ~/work/snepling/watcher/agent-settings.json --max-turns N "<prompt>" < /dev/null
 ```
 - `--setting-sources ""` + `--strict-mcp-config`: no user/project settings, no user plugins, no MCP servers (verified: init event lists no mcp servers,
@@ -21,8 +21,13 @@ env -u AWS_PROFILE claude -p --model sonnet --setting-sources "" --strict-mcp-co
 Settings (`agent-settings.json`):
 - `permissions.defaultMode: "dontAsk"`: anything not allowed is refused; Bash is still auto-allowed through `autoAllowBashIfSandboxed`.
 - Edit/Write allowed only in clone `src/**`, `public/**` and the run dir; denied: `~/work/snepling/**`, `~/.claude/**`, clone `infra/`, `.git/`, `watcher/`.
-- Sandbox: writes only in the clone and run dir, with `.git/` and `infra/` read-only (a planted git hook or infra file cannot survive into
-  the watcher's unsandboxed steps). `denyRead: ["~/"]` with `allowRead` for the clone, `~/work/snepling/watcher`, run dir, `~/tools/bun`, `~/.bun`, `~/.npm`, `~/.cache`.
+- Sandbox: writes only in the clone and run dir, with `.git/` and `infra/` read-only. This does NOT make the clone trustworthy: git-ignored
+  paths in the clone (`node_modules/`, `.output/`, `.env*`, `.vite-temp` ...) are agent-writable, so the watcher must never run install, build or
+  deploy from the clone. Task 7 deploys from a separate, clean checkout of the pushed commit.
+  `denyRead: ["~/", "/tmp"]` with `allowRead` for the clone, `~/work/snepling/watcher`, run dir, `~/tools/bun`, `~/.bun`, `~/.npm`
+  (nothing under `~/.cache` is needed by bun, tsc, vite or build).
+- Private temp dir: launch with `TMPDIR=~/.local/state/change-watch/run/tmp CLAUDE_CODE_TMPDIR=<same>` (create it first). /tmp is unreadable, and the
+  sandboxed shell then sees a private `/tmp` containing only `claude`; `$TMPDIR` is `<run>/tmp/claude-1000`. Under srt, `TMPDIR` is `/tmp/claude` (private, srt's own).
 - File-tool reads: no broad `Read(~/**)` deny, because deny beats allow and would block the clone. `dontAsk` refuses all reads not allowed,
   plus explicit denies for `~/.aws`, `~/.ssh`, `~/.claude*`, `~/.config`.
 - The sandbox leaves empty stub files (`.bashrc`, `.gitconfig`, `.mcp.json`, `.claude/` ...) visible to `git status` inside the clone while it runs;
@@ -30,8 +35,9 @@ Settings (`agent-settings.json`):
 
 Verified with the agent (headless): `~/` write refused; `~/work/kehilot` not visible; `.git/` and `infra/` writes refused (Bash and Write tool); Write/Edit
 work in `src/` and in the run dir; Write refused for `~/x` and `~/work/snepling/...`; Read refused for `~/.aws` and `~/work/kehilot`, allowed in the clone;
-curl to example.com 403; IMDS unreachable; `bun test` 54 pass; `git status` and `git diff` work. Not verifiable through the agent: Unix-socket
-escapes (the model refuses to run them); they were verified with srt, which uses the same engine (below).
+curl to example.com 403; IMDS unreachable; `bun test` 54 pass; `git status` and `git diff` work. Unix sockets: `python3 -c "import socket; socket.socket(socket.AF_UNIX)"` in the agent gives `PermissionError: [Errno 1] Operation not permitted`,
+and with `SRT_DEBUG=1` stderr shows `Wrapped command with bwrap (network, filesystem, seccomp(unix-block) restrictions)` and no "unix socket blocking disabled" warning
+(the line goes to stderr, not `--debug-file`). Escape probes (systemd-run, busctl) were verified with srt (below).
 
 Checks without claude: `srt -s ~/work/snepling/watcher/srt-settings.json -c '<cmd>'` (config: same filesystem rules, no network).
 ```sh

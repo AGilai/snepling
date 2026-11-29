@@ -15,7 +15,8 @@
         "/home/ubuntu/work/snepling-agent/infra"
       ],
       "denyRead": [
-        "~/"
+        "~/",
+        "/tmp"
       ],
       "allowRead": [
         "/home/ubuntu/work/snepling-agent",
@@ -23,8 +24,7 @@
         "/home/ubuntu/.local/state/change-watch/run",
         "/home/ubuntu/tools/bun",
         "/home/ubuntu/.bun",
-        "/home/ubuntu/.npm",
-        "/home/ubuntu/.cache"
+        "/home/ubuntu/.npm"
       ]
     },
     "network": {

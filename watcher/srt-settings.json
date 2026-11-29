@@ -5,12 +5,12 @@
   },
   "filesystem": {
     "denyRead": [
-      "/home/ubuntu"
+      "/home/ubuntu",
+      "/tmp"
     ],
     "allowWrite": [
       "/home/ubuntu/work/snepling-agent",
-      "/home/ubuntu/.local/state/change-watch/run",
-      "/tmp"
+      "/home/ubuntu/.local/state/change-watch/run"
     ],
     "denyWrite": [
       "/home/ubuntu/work/snepling-agent/.git",
@@ -22,8 +22,7 @@
       "/home/ubuntu/.local/state/change-watch/run",
       "/home/ubuntu/tools/bun",
       "/home/ubuntu/.bun",
-      "/home/ubuntu/.npm",
-      "/home/ubuntu/.cache"
+      "/home/ubuntu/.npm"
     ]
   },
   "ripgrep": {
