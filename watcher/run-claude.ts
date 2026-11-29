@@ -1,6 +1,2 @@
-// Placeholder until Task 7 implements the sandboxed Claude run + deploy.
-import type { Runner } from "./watch.ts";
-
-export const runClaude: Runner = async () => {
-  throw new Error("runClaude is not implemented yet (Task 7)");
-};
+// The production runner: sandboxed agent, checks, deploy (see run-request.ts and ship.ts).
+export { runRequest as runClaude } from "./run-request.ts";

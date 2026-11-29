@@ -10,14 +10,18 @@
     ],
     "allowWrite": [
       "/home/ubuntu/work/snepling-agent",
+      "/home/ubuntu/work/snepling-deploy",
       "/home/ubuntu/.local/state/change-watch/run"
     ],
     "denyWrite": [
       "/home/ubuntu/work/snepling-agent/.git",
-      "/home/ubuntu/work/snepling-agent/infra"
+      "/home/ubuntu/work/snepling-agent/infra",
+      "/home/ubuntu/work/snepling-deploy/.git",
+      "/home/ubuntu/work/snepling-deploy/infra"
     ],
     "allowRead": [
       "/home/ubuntu/work/snepling-agent",
+      "/home/ubuntu/work/snepling-deploy",
       "/home/ubuntu/work/snepling/watcher",
       "/home/ubuntu/.local/state/change-watch/run",
       "/home/ubuntu/tools/bun",

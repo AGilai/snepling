@@ -258,7 +258,7 @@ async function readUsage(refresh: boolean, log: (l: string) => void, minInterval
 
 export async function main(runner: Runner) {
   process.env.AWS_PROFILE ??= "snepling";
-  mkdirSync(STATE, { recursive: true });
+  mkdirSync(join(STATE, "run"), { recursive: true });
   const logPath = join(STATE, "log");
   const log = (line: string) => { try { appendFileSync(logPath, `${new Date().toISOString()} ${line}\n`); } catch {} };
   const release = acquireLock(join(STATE, "watch.lock"));
@@ -274,7 +274,7 @@ export async function main(runner: Runner) {
       now: () => new Date(), runner, limits, log,
       usage: ({ refresh, minIntervalMs }) => readUsage(refresh, log, minIntervalMs),
       runAlive: () => isRunAlive(pidPath),
-      spoolPath: join(STATE, "spool.jsonl"),
+      spoolPath: join(STATE, "run", "spool.jsonl"), // the agent sandbox may only write the clone and run/
     };
     let idleSince = Date.now();
     for (;;) {
@@ -288,7 +288,6 @@ export async function main(runner: Runner) {
 }
 
 if (import.meta.main) {
-  // The real runner arrives with Task 7 (run-claude.ts).
   const { runClaude } = await import("./run-claude.ts");
   await main(runClaude);
 }

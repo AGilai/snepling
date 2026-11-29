@@ -48,3 +48,10 @@ Verified under srt: tsc, bun test (54 pass), build pass; `.git/x`, `infra/x`, `~
 `systemd-run --user --wait touch ~/escape-probe` and `busctl --user list` fail ("Operation not permitted", with XDG_RUNTIME_DIR and the bus address
 set; the same command works outside), a raw `connect()` to `/run/user/1000/bus` gets EPERM, `escape-probe` does not exist; IMDS
 (169.254.169.254) unreachable. `bun run lint` has 936 existing errors (same outside the sandbox). The `ripgrep` key points at `/usr/bin/rg`.
+
+## Run and ship (Task 7)
+`run-request.ts` (runner) and `ship.ts` (carry, check, deploy). Workspaces: agent clone `~/work/snepling-agent` (untrusted, only used inside the sandbox),
+deploy checkout `~/work/snepling-deploy` (reset to origin/main and freshly installed before each use; `srt-settings.json` lets the sandbox write it but not its `.git` or `infra/`),
+run dir `~/.local/state/change-watch/run/` (spool, `data-changes.json`, `content/`, `tmp/`; wiped per run). The agent's diff against origin/main is carried into the
+deploy checkout as a patch, re-checked (`bun test`, `npx tsc --noEmit`, `bun run build`) inside srt, committed as the bot, pushed, then terraform (plan must be Lambda code only) and S3 sync run
+from `ship.ts` (not `infra/deploy.sh`). Undo = `git revert --no-commit` + the same checks/deploy, no agent.
