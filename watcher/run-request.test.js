@@ -6,6 +6,8 @@ import { memoryDb } from "../src/server/db.ts";
 import { postUserMessage, requestUndo, updateRequest } from "../src/server/change-chat.ts";
 import { allowedPath, planOnlyLambdaCode, sessionFor, makeRunner, agentEnv, claudeArgv, FAILED_CARD, FAILED_CARD_PARTIAL } from "./run-request.ts";
 import { findHardlink } from "./ship.ts";
+import { execFileSync } from "node:child_process";
+import { readSpool } from "./spool.ts";
 import { symlinkSync, writeFileSync as wf } from "node:fs";
 
 const now = new Date("2026-12-07T12:00:00+02:00");
@@ -118,6 +120,7 @@ function setup(opt = {}) {
     if (argv[0] === "git" && argv.includes("--name-only")) return { code: 0, stdout: nul(cfg.deployChanged ?? [...cfg.tracked, ...cfg.untracked]), stderr: "" };
     if (argv[0] === "git" && argv.includes("ls-files")) return { code: 0, stdout: o.cwd === paths.clone ? nul(cfg.untracked) : "", stderr: "" };
     if (argv.includes("--binary")) return { code: 0, stdout: cfg.patch, stderr: "" };
+    if (argv[1] === "ls-remote") return { code: 0, stdout: cfg.lsRemote ?? "", stderr: "" };
     if (argv[1] === "rev-parse") return { code: 0, stdout: "abcdef1234567890\n", stderr: "" };
     if (argv[0] === "terraform" && argv.includes("show")) return { code: 0, stdout: cfg.plan, stderr: "" };
     if (argv[0] === "terraform" && argv.includes("output")) return { code: 0, stdout: "bucket-1\n", stderr: "" };
@@ -404,6 +407,51 @@ describe("runRequest (change)", () => {
     expect(await s.runner(req, ctxFor(db, s.paths))).toBe("failed");
     await expectFailedCleanly(db, req, s, ".output");
     expect(has(s.calls, (l) => l.includes(" commit ") || l.startsWith("git push") || l.startsWith("terraform") || l.startsWith("aws"))).toBe(false);
+  });
+
+  test("push times out but origin/main already has the commit: carried on to apply and done", async () => {
+    const s = setup({ cfg: { tracked: ["src/a.ts"], lsRemote: "abcdef1234567890\trefs/heads/main\n", fail: (argv) => argv[1] === "push" ? { stderr: "timeout" } : false } });
+    const db = memoryDb();
+    const req = await mkReq(db);
+    expect(await s.runner(req, ctxFor(db, s.paths))).toBe("done");
+    expect(has(s.calls, (l) => l.includes("terraform") && l.includes(" apply "))).toBe(true);
+    expect((await db.get("CHANGE", req.id)).commit).toBe("abcdef1234567890");
+  });
+
+  test("push fails and origin/main is not our commit: failed 'try again'", async () => {
+    const s = setup({ cfg: { tracked: ["src/a.ts"], lsRemote: "0000000\trefs/heads/main\n", fail: (argv) => argv[1] === "push" ? { stderr: "x" } : false } });
+    const db = memoryDb();
+    const req = await mkReq(db);
+    expect(await s.runner(req, ctxFor(db, s.paths))).toBe("failed");
+    expect((await db.get("CHANGE", req.id)).error).toContain("try again");
+  });
+
+  test("spool path swapped for a FIFO or symlink returns fast and is refused", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fifo-"));
+    const fifo = join(dir, "fifo");
+    execFileSync("mkfifo", [fifo]);
+    const t = Date.now();
+    expect(() => readSpool(fifo, 0)).toThrow("regular");
+    expect(Date.now() - t).toBeLessThan(1000);
+    const link = join(dir, "link");
+    symlinkSync("/etc/passwd", link);
+    expect(() => readSpool(link, 0)).toThrow();
+  });
+
+  test("a bad spool is logged once, not every drain", async () => {
+    const logs = [];
+    const s = setup({ agent: ({ paths }) => { symlinkSync("/etc/passwd", join(paths.run, "spool.jsonl")); } });
+    const db = memoryDb();
+    const req = await mkReq(db);
+    await s.runner(req, { ...ctxFor(db, s.paths), log: (l) => logs.push(l) });
+    expect(logs.filter((l) => l.includes("relay error")).length).toBe(1);
+  });
+
+  test("data-changes.json as a FIFO does not block", async () => {
+    const s = setup({ agent: ({ paths }) => { execFileSync("mkfifo", [join(paths.run, "data-changes.json")]); } });
+    const db = memoryDb();
+    const req = await mkReq(db);
+    expect(await s.runner(req, ctxFor(db, s.paths))).toBe("failed");
   });
 
   test("data-changes.json as a symlink or over 1 MB is refused", async () => {

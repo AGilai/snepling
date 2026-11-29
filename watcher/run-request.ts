@@ -1,6 +1,6 @@
 // Runs one change request: the sandboxed agent (or, for an undo, no agent), then checks, deploy and data changes.
 import { spawn } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Db } from "../src/server/db.ts";
@@ -126,12 +126,19 @@ async function withDeployLock<T>(p: Paths, fn: () => Promise<T>): Promise<T> {
 
 function readDataChanges(p: Paths): DataChange[] {
   const f = join(p.run, "data-changes.json");
-  const st = lstatSync(f, { throwIfNoEntry: false });
-  if (!st) return [];
-  if (!st.isFile()) throw new ShipError("data-changes.json is not a regular file");
-  if (st.size > 1_000_000) throw new ShipError("data-changes.json is too big");
+  if (!existsSync(f)) return [];
+  let text: string;
+  let fd: number;
+  try { fd = openSync(f, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } // no blocking on a FIFO, no symlinks
+  catch { throw new ShipError("data-changes.json is not a regular file"); }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) throw new ShipError("data-changes.json is not a regular file");
+    if (st.size > 1_000_000) throw new ShipError("data-changes.json is too big");
+    text = readFileSync(fd, "utf8");
+  } finally { closeSync(fd); }
   let raw: unknown;
-  try { raw = JSON.parse(readFileSync(f, "utf8")); } catch { throw new ShipError("data-changes.json is not valid JSON"); }
+  try { raw = JSON.parse(text); } catch { throw new ShipError("data-changes.json is not valid JSON"); }
   const v = validateChanges(raw);
   if (!v.ok) throw new ShipError(`data-changes.json: ${v.error}`);
   return v.changes;
@@ -153,7 +160,7 @@ export function makeRunner(d: RunDeps): Runner {
       await resetBoth(d);
       if (req.kind === "change") dropSession(req.conversation_id, sessionsFile);
       const when = ctx.now();
-      const sha = e instanceof ShipError ? e.sha : undefined; // pushed commit: keeps undo possible
+      const sha = e instanceof ShipError ? e.sha : undefined; // pushed commit: kept on the request for manual recovery (undo only works on done requests)
       const partial = e instanceof ShipError && e.afterPush;
       await updateRequest(ctx.db, req.id, { status: "failed", error, finished_at: when.toISOString(), ...(sha ? { commit: sha } : {}) });
       await postAgentMessage(ctx.db, { conversation_id: req.conversation_id, request_id: req.id, author: "agent", kind: "failed", text: partial ? FAILED_CARD_PARTIAL : FAILED_CARD }, when);
@@ -198,6 +205,8 @@ export function makeRunner(d: RunDeps): Runner {
     let timedOut = false;
     const killer = setTimeout(() => { timedOut = true; agent.kill(); }, d.agentTimeoutMs ?? 20 * 60_000);
     let next = 0;
+    let lastRelayErr = "";
+    const relayErr = (e: unknown) => { const m = e instanceof Error ? e.message : String(e); if (m !== lastRelayErr) { lastRelayErr = m; ctx.log(`relay error: ${m}`); } }; // once per distinct problem
     const drain = async () => {
       const r = readSpool(spool, next);
       next = r.nextByte;
@@ -209,9 +218,9 @@ export function makeRunner(d: RunDeps): Runner {
       const exit = agent.exited.then((x) => { done = true; exitCode = x.code; });
       while (!done) {
         await Promise.race([exit, sleep(d.relayEveryMs ?? 5000)]);
-        try { await drain(); await ctx.heartbeat(); } catch (e) { ctx.log(`relay error: ${e instanceof Error ? e.message : e}`); } // never kill the agent over this
+        try { await drain(); await ctx.heartbeat(); } catch (e) { relayErr(e); } // never kill the agent over this
       }
-      try { await drain(); } catch (e) { ctx.log(`relay error: ${e instanceof Error ? e.message : e}`); }
+      try { await drain(); } catch (e) { relayErr(e); }
     } finally {
       clearTimeout(killer);
       agent.kill(); // stragglers in the process group

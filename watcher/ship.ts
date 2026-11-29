@@ -259,7 +259,13 @@ export async function deployCommit(
   const sha = (await must(d, ["git", "rev-parse", "HEAD"], { cwd: dir }, "git rev-parse")).stdout.trim();
 
   const push = await d.exec(["git", "push", "origin", "HEAD:main"], { cwd: dir, env: toolEnv(d), timeoutMs: 120_000 });
-  if (push.code !== 0) throw new ShipError(`הדחיפה ל-git נדחתה, נסה שוב (push rejected, try again): ${(push.stderr || push.stdout).trim().slice(-300)}`);
+  let pushedAnyway = false;
+  if (push.code !== 0) {
+    // A timeout or dropped connection may still have landed: if origin/main is already our commit, the push is done.
+    const remote = await d.exec(["git", "ls-remote", "origin", "main"], { cwd: dir, env: toolEnv(d), timeoutMs: 60_000 });
+    pushedAnyway = remote.code === 0 && remote.stdout.trim().split(/\s+/)[0] === sha;
+    if (!pushedAnyway) throw new ShipError(`הדחיפה ל-git נדחתה, נסה שוב (push rejected, try again): ${(push.stderr || push.stdout).trim().slice(-300)}`);
+  }
 
   try {
     await tf(["apply", "-input=false", planFile]);
