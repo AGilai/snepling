@@ -262,8 +262,11 @@ export async function deployCommit(
   let pushedAnyway = false;
   if (push.code !== 0) {
     // A timeout or dropped connection may still have landed: if origin/main is already our commit, the push is done.
-    const remote = await d.exec(["git", "ls-remote", "origin", "main"], { cwd: dir, env: toolEnv(d), timeoutMs: 60_000 });
-    pushedAnyway = remote.code === 0 && remote.stdout.trim().split(/\s+/)[0] === sha;
+    const remote = await d.exec(["git", "ls-remote", "origin", "refs/heads/main"], { cwd: dir, env: toolEnv(d), timeoutMs: 60_000 });
+    pushedAnyway = remote.code === 0 && remote.stdout.split("\n").some((l) => {
+      const [h, ref] = l.trim().split(/\s+/);
+      return ref === "refs/heads/main" && h === sha;
+    });
     if (!pushedAnyway) throw new ShipError(`הדחיפה ל-git נדחתה, נסה שוב (push rejected, try again): ${(push.stderr || push.stdout).trim().slice(-300)}`);
   }
 

@@ -418,6 +418,18 @@ describe("runRequest (change)", () => {
     expect((await db.get("CHANGE", req.id)).commit).toBe("abcdef1234567890");
   });
 
+  test("ls-remote with another ref first: only refs/heads/main counts", async () => {
+    const mk = (out) => setup({ cfg: { tracked: ["src/a.ts"], lsRemote: out, fail: (argv) => argv[1] === "push" ? { stderr: "x" } : false } });
+    const wrong = mk("abcdef1234567890\trefs/tags/main\n0000000\trefs/heads/main\n");
+    const db = memoryDb();
+    const req = await mkReq(db);
+    expect(await wrong.runner(req, ctxFor(db, wrong.paths))).toBe("failed");
+    expect(has(wrong.calls, (l) => l === "git ls-remote origin refs/heads/main")).toBe(true);
+    const right = mk("1111111\trefs/heads/x/main\nabcdef1234567890\trefs/heads/main\n");
+    const db2 = memoryDb();
+    expect(await right.runner(await mkReq(db2), ctxFor(db2, right.paths))).toBe("done");
+  });
+
   test("push fails and origin/main is not our commit: failed 'try again'", async () => {
     const s = setup({ cfg: { tracked: ["src/a.ts"], lsRemote: "0000000\trefs/heads/main\n", fail: (argv) => argv[1] === "push" ? { stderr: "x" } : false } });
     const db = memoryDb();
