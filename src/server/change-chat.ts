@@ -38,8 +38,6 @@ export type Heartbeat = { last_check_at: string; budget: { ok: boolean; reason?:
 
 export const NOTHING_TO_UNDO = "אין שינוי לבטל.";
 
-const ACTIVE = new Set<ChangeRequest["status"]>(["queued", "working", "waiting_reply"]);
-
 function newId(now: Date): string {
   return `${now.toISOString()}#${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
 }
@@ -82,23 +80,34 @@ export async function postUserMessage(
   db: Db,
   { text, userId, now }: { text: string; userId: string; now: Date },
 ): Promise<{ request: ChangeRequest; message: ChatMessage }> {
-  const conversation_id = await currentConversationId(db, now);
-  const waiting = (await allRequests(db)).filter((r) => r.conversation_id === conversation_id && r.status === "waiting_reply").at(-1);
+  const requests = await allRequests(db);
+  // With several waiting_reply requests, the reply goes to the one whose question message is most recent.
+  const waiting = await latestQuestioned(db, requests.filter((r) => r.status === "waiting_reply"));
   let request: ChangeRequest;
   if (waiting) {
     request = { ...waiting, status: "queued" };
     await db.put("CHANGE", request.id, request as Item);
   } else {
+    const conversation_id = await currentConversationId(db, now);
     request = { id: newId(now), conversation_id, kind: "change", text, created_by: userId, status: "queued", attempts: 0, created_at: now.toISOString() };
     await db.put("CHANGE", request.id, request as Item, { ifNotExists: true });
   }
-  const message: ChatMessage = { id: newId(now), conversation_id, author: "user", kind: "text", text, request_id: request.id, created_at: now.toISOString() };
+  const message: ChatMessage = { id: newId(now), conversation_id: request.conversation_id, author: "user", kind: "text", text, request_id: request.id, created_at: now.toISOString() };
   await db.put("CHAT", message.id, message as Item, { ifNotExists: true });
   return { request, message };
 }
 
+async function latestQuestioned(db: Db, candidates: ChangeRequest[]): Promise<ChangeRequest | null> {
+  if (candidates.length <= 1) return candidates[0] ?? null;
+  const messages = await allMessages(db);
+  const stamp = (r: ChangeRequest) => messages.filter((m) => m.request_id === r.id && m.author === "agent" && m.kind === "question").at(-1)?.created_at ?? r.created_at;
+  return [...candidates].sort((x, y) => (stamp(x) < stamp(y) ? -1 : stamp(x) > stamp(y) ? 1 : 0)).at(-1) ?? null;
+}
+
 export async function requestUndo(db: Db, { userId, now }: { userId: string; now: Date }): Promise<ChangeRequest> {
-  const target = (await allRequests(db)).filter((r) => r.kind === "change" && r.status === "done").at(-1);
+  const all = await allRequests(db);
+  const taken = new Set(all.filter((r) => r.kind === "undo" && r.undo_of && r.status !== "failed").map((r) => r.undo_of));
+  const target = all.filter((r) => r.kind === "change" && r.status === "done" && !taken.has(r.id)).at(-1);
   if (!target) throw new Error(NOTHING_TO_UNDO);
   const request: ChangeRequest = {
     id: newId(now), conversation_id: await currentConversationId(db, now), kind: "undo", text: "ביטול שינוי",
@@ -113,7 +122,12 @@ export async function getChat(
   conversationId: string,
 ): Promise<{ messages: ChatMessage[]; active: ChangeRequest | null; heartbeat: Heartbeat | null }> {
   const messages = (await allMessages(db)).filter((m) => m.conversation_id === conversationId);
-  const active = (await allRequests(db)).filter((r) => r.conversation_id === conversationId && ACTIVE.has(r.status)).at(-1) ?? null;
+  const mine = (await allRequests(db)).filter((r) => r.conversation_id === conversationId);
+  const active =
+    mine.filter((r) => r.status === "working").at(-1) ??
+    mine.filter((r) => r.status === "waiting_reply").at(-1) ??
+    mine.find((r) => r.status === "queued") ??
+    null;
   const heartbeat = (await db.get("AGENT", "heartbeat")) as Heartbeat | null;
   return { messages, active, heartbeat };
 }
@@ -144,7 +158,10 @@ export async function writeHeartbeat(db: Db, hb: Heartbeat): Promise<void> {
   await db.put("AGENT", "heartbeat", hb as Item);
 }
 
-/** The user's replies to a request (messages after the one that created it), oldest first. */
-export async function repliesFor(db: Db, requestId: string): Promise<ChatMessage[]> {
-  return (await allMessages(db)).filter((m) => m.request_id === requestId && m.author === "user").slice(1);
+/** The user's replies to a request: its user messages after the one that created it, optionally only after `since`. Ascending. */
+export async function repliesFor(db: Db, requestId: string, since?: string): Promise<ChatMessage[]> {
+  const req = (await db.get("CHANGE", requestId)) as ChangeRequest | null;
+  return (await allMessages(db)).filter(
+    (m) => m.request_id === requestId && m.author === "user" && (!req || m.created_at > req.created_at) && (!since || m.created_at > since),
+  );
 }
